@@ -32,8 +32,8 @@ git clone --recurse-submodules https://github.com/eliot117/claude-code-mods.git
 | [input-router](plugins/input-router) | Big files and connector results are read by Haiku first | Ben AI, changed | None published |
 | [browser-boost](plugins/browser-boost) | Faster, cheaper browser use | [Rukono](https://github.com/Rukono/browser-boost), changed | [MIT](plugins/browser-boost/LICENSE) |
 | [cache-tax](plugins/cache-tax) | Keeps the prompt cache warm and guards cold sends | [Karan Bansal](https://github.com/karanb192/cache-tax), changed | [MIT](plugins/cache-tax/LICENSE) |
-| [reflect-mod](plugins/reflect-mod) | Saves your corrections to CLAUDE.md | [Bayram Annakov](https://github.com/bayramannakov/claude-reflect), changed | MIT |
-| [savvy-progress](plugins/savvy-progress) | Progress bar and agents panel | [JohnnyVizz](https://github.com/johnnyvizz/claude-kit), changed | MIT |
+| [reflect-mod](plugins/reflect-mod) | Saves your corrections to CLAUDE.md | [Bayram Annakov](https://github.com/bayramannakov/claude-reflect), changed | [MIT](plugins/reflect-mod/LICENSE) |
+| [savvy-progress](plugins/savvy-progress) | Progress bar and agents panel | [JohnnyVizz](https://github.com/johnnyvizz/claude-kit), changed | [MIT](plugins/savvy-progress/LICENSE) |
 | [replay-theater](plugins/replay-theater) | Step through the last turn's file edits | Anthropic, via Ben AI's copy | [Apache 2.0](plugins/replay-theater/LICENSE) |
 | [compact-mod](plugins/compact-mod) | Offers `/compact` above the prompt when context fills up | eliot117 | None yet |
 | [loop-mod](plugins/loop-mod) | Side pane that draws a running `/loop` | eliot117 | None yet |
