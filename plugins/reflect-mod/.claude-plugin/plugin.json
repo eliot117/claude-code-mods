@@ -1,0 +1,26 @@
+{
+  "name": "reflect-mod",
+  "version": "3.5.3",
+  "description": "claude-reflect as a Claude Code mod: a model check on each short prompt finds reusable corrections (any language); a band above the prompt saves them to CLAUDE.md on one press",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "vaultInbox": {
+      "type": "string",
+      "title": "Reflect: notes inbox folder",
+      "description": "Full path of a folder, such as your Obsidian vault's inbox. Shows a 'Save to Obsidian vault' button that drops the rule there as a note. Empty hides the button.",
+      "default": ""
+    },
+    "vaultCommand": {
+      "type": "string",
+      "title": "Reflect: command after saving to the inbox",
+      "description": "Optional command put in the message box after a note is saved, such as a slash command that files your inbox. Empty puts nothing there.",
+      "default": ""
+    }
+  },
+  "author": {
+    "name": "Bayram Annakov",
+    "url": "https://github.com/bayramannakov"
+  },
+  "repository": "https://github.com/bayramannakov/claude-reflect",
+  "license": "MIT"
+}

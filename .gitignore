@@ -1,0 +1,28 @@
+# Not published: old or uninstalled mods
+/plugins/automode/
+/plugins/brain-dump/
+
+# Secrets and local settings
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.token
+*token*.json
+*secret*
+*credential*
+settings.local.json
+.claude/
+
+# Logs, caches, dependencies, backups
+*.log
+logs/
+node_modules/
+__pycache__/
+*.pyc
+*.bak
+*.bak-*
+*.tmp
+.DS_Store
+Thumbs.db

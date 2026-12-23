@@ -1,0 +1,6 @@
+{
+  "name": "loop-mod",
+  "version": "0.1.0",
+  "description": "Side pane that draws a running /loop: the cycle (run, pick the wait, wait, wake up), the countdown to the next run and a history of every run. View only; also /loop-mod",
+  "types": "./types/index.d.ts"
+}

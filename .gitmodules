@@ -1,0 +1,6 @@
+[submodule "plugins/pilot-mode"]
+	path = plugins/pilot-mode
+	url = https://github.com/eliot117/pilot-mode.git
+[submodule "plugins/live-inventory"]
+	path = plugins/live-inventory
+	url = https://github.com/eliot117/live-inventory.git
