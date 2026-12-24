@@ -52,4 +52,4 @@ Listed from most useful and token-saving to least. This is my own judgement, not
 claude plugin test plugins/<mod>
 ```
 
-On Claude Code 2.1.352 on Windows, every mod that has tests passes except `pilot-mode` (599 pass, 7 fail, with tests running past the 5 second limit). `replay-theater` has no tests.
+On Claude Code 2.1.352 on Windows, every mod that has tests passes. `replay-theater` has no tests.
