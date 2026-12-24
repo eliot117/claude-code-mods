@@ -2,16 +2,43 @@
 
 The Claude Code mods I use, in one marketplace (`eliot-mods`). Some are mine, many are other people's work that I installed or changed; see **Author** and **Licence** below.
 
-## Install
+## Install everything
 
-Add the marketplace, then install the mods you want:
+In a terminal:
+
+```
+claude plugin marketplace add eliot117/claude-code-mods
+claude plugin install all-mods@eliot-mods
+```
+
+Inside a Claude Code session, the same two commands are `/plugin marketplace add eliot117/claude-code-mods` and `/plugin install all-mods@eliot-mods`. Run `/reload-plugins` or start a new chat afterwards.
+
+`all-mods` holds no code of its own. It lists the 13 mods below as dependencies, so Claude Code installs them with it.
+
+While `all-mods` is on, Claude Code will not let you turn off a single mod, including from `/mods`. To choose mods one by one, turn the bundle off. The mods stay installed and on:
+
+```
+claude plugin disable all-mods@eliot-mods
+```
+
+Turning `all-mods` back on also turns on every mod you had turned off.
+
+To remove `all-mods` and the mods it installed:
+
+```
+claude plugin uninstall all-mods@eliot-mods --prune
+```
+
+## Install single mods
 
 ```
 /plugin marketplace add eliot117/claude-code-mods
 /plugin install helper-desk@eliot-mods
 ```
 
-Replace `helper-desk` with any name from the table. Run `/reload-plugins` or start a new chat afterwards.
+Replace `helper-desk` with any name from the table.
+
+## Before you use them
 
 Some mods need a setting of your own: see [SETUP.md](SETUP.md).
 
