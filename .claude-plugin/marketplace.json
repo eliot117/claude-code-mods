@@ -21,7 +21,7 @@
       "name": "helper-desk",
       "source": "./plugins/helper-desk",
       "description": "Task progress bar plus subagent cards",
-      "version": "0.5.19"
+      "version": "0.5.20"
     },
     {
       "name": "input-router",
@@ -33,7 +33,7 @@
       "name": "cache-clock",
       "source": "./plugins/cache-clock",
       "description": "Counts down until the prompt cache goes cold, with a Keep warm button (Ben AI)",
-      "version": "0.5.5"
+      "version": "0.5.6"
     },
     {
       "name": "ultimate-prompt-mod",
@@ -44,7 +44,7 @@
       "name": "browser-boost",
       "source": "./plugins/browser-boost",
       "description": "Faster, cheaper browser use: playbook, smaller screenshots, batching nudge (Rukono/browser-boost)",
-      "version": "0.4.2"
+      "version": "0.4.3"
     },
     {
       "name": "compact-mod",
@@ -62,13 +62,13 @@
       "name": "handoff",
       "source": "./plugins/handoff",
       "description": "Handoff to a fresh chat when a chat gets very long",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     {
       "name": "loop-mod",
       "source": "./plugins/loop-mod",
       "description": "Side pane that draws a running /loop: cycle, countdown and run history",
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "name": "replay-theater",

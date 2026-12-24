@@ -7,6 +7,8 @@ import { claudeDirOf, findPaths } from './platform'
 // can be edited by hand or by chatting, and is sent only when the user presses Send.
 const NAME = 'ultimate-prompt-mod'
 const CMD = 'ultimate-prompt-hook'
+// Shorter names for the same command.
+const ALIASES = ['up', 'ultimate-prompt-mod']
 const COMMAND = `/${CMD}`
 const HUMAN = new Set(['composer', 'bridge'])
 const MODEL = 'haiku'
@@ -137,11 +139,11 @@ const closePane = ($: EngineInterface) => $.ui.close({ id: PANE }).catch(() => u
 /** One already open is closed first, so that it comes to the front of the other panels. */
 async function openPane($: EngineInterface) {
   if ((await $.ui.panes().catch(() => [])).some(p => p.id === PANE)) await closePane($)
-  await $.ui.open({ id: PANE, title: TITLE, focus: true, placement: 'full' }).catch(() => $.ui.toast('Ultimate Prompt: could not open the side panel.'))
+  await $.ui.open({ id: PANE, title: TITLE, focus: true }).catch(() => $.ui.toast('Ultimate Prompt: could not open the side panel.'))
 }
 
-/** Sends one text and closes the row and panel. Other typing in the box is left alone. */
-async function send($: EngineInterface, text: string) {
+/** Sends one text and closes the row and panel. Other typing in the box is left alone. `from` is set by the panel's buttons, which say what was sent. */
+async function send($: EngineInterface, text: string, from?: 'improved' | 'original') {
   if (waiting === null) return
   if (text.trim() === '') return void $.ui.toast('Ultimate Prompt: the prompt is empty, nothing sent.')
   const { original } = waiting
@@ -149,12 +151,12 @@ async function send($: EngineInterface, text: string) {
   show($, null)
   await closePane($)
   if ((await $.prompt.read()).text.trim() === original) await $.prompt.fill({ text: '', mode: 'replace' })
-  await submitOrPaste($, text)
+  if ((await submitOrPaste($, text)) && from) $.ui.toast(`Ultimate Prompt: sent the ${from} prompt, ${countWords(text)} words.`)
 }
 
 /**
  * Submits `text` as a new prompt. If another hook refuses it, the text is not lost back in the chat: it is
- * pasted into the prompt box and the user is told who refused, so one Enter sends it.
+ * pasted into the prompt box and the user is told who refused, so one Enter sends it. True once it is sent.
  */
 async function submitOrPaste($: EngineInterface, text: string) {
   let refused = ''
@@ -164,9 +166,10 @@ async function submitOrPaste($: EngineInterface, text: string) {
   } catch (err) {
     refused = reason(err)
   }
-  if (refused === '') return
+  if (refused === '') return true
   await $.prompt.fill({ text, mode: 'replace' }).catch(() => undefined)
   $.ui.toast(`Ultimate Prompt: ${cut(refused)} blocked it, so it is pasted in the box. Press Enter to send.`)
+  return false
 }
 
 async function finish($: EngineInterface, token: number, original: string) {
@@ -175,6 +178,7 @@ async function finish($: EngineInterface, token: number, original: string) {
     if (token !== run || waiting === null) return
     draft = ''
     show($, { ...waiting, stage: 'shown', better })
+    $.ui.toast(`Ultimate Prompt: Haiku improved it, ${countWords(original)} to ${countWords(better)} words. Not sent.`)
   } catch (err) {
     if (token !== run || waiting === null) return
     show($, { ...waiting, stage: 'failed', why: reason(err) })
@@ -204,6 +208,7 @@ async function applyChange($: EngineInterface, token: number, instruction: strin
     draft = ''
     chat.push('Claude: done.')
     show($, { ...waiting, stage: 'shown', better })
+    $.ui.toast(`Ultimate Prompt: Haiku applied your change, ${countWords(before)} to ${countWords(better)} words. Not sent.`)
   } catch (err) {
     if (token !== run || waiting === null) return
     chat.push(`Claude: not changed, ${reason(err)}.`)
@@ -286,17 +291,19 @@ export const register: Register = on => {
     await findPaths($)
     await readSwitch($)
     $.clock.every(3000, () => void readSwitch($))
-    await $.command.register({ name: CMD, description: 'Improve a prompt with ultimate-prompt before Claude acts on it', argumentHint: '<your prompt>' })
+    for (const name of [CMD, ...ALIASES]) await $.command.register({ name, description: 'Improve a prompt with ultimate-prompt before Claude acts on it', argumentHint: '<your prompt>' })
     return next(e)
   })
 
-  on('command.run', { command: CMD }, async ($, e) => {
-    if (off) return { text: 'Ultimate Prompt is off. Turn it on with /mods.' }
-    const prompt = unwrap(e.args)
-    if (prompt === '') return { text: `Type ${COMMAND} followed by your prompt.` }
-    $.clock.after(0, () => void runCommand($, prompt).catch(() => $.ui.toast('Ultimate Prompt: could not send your prompt.')))
-    return {}
-  })
+  for (const name of [CMD, ...ALIASES]) {
+    on('command.run', { command: name }, async ($, e) => {
+      if (off) return { text: 'Ultimate Prompt is off. Turn it on with /mods.' }
+      const prompt = unwrap(e.args)
+      if (prompt === '') return { text: `Type /${name} followed by your prompt.` }
+      $.clock.after(0, () => void runCommand($, prompt).catch(() => $.ui.toast('Ultimate Prompt: could not send your prompt.')))
+      return {}
+    })
+  }
 
   on('prompt.submit', async ($, e, next) => {
     if (e.command || e.isMeta || !HUMAN.has(e.origin.kind)) return next(e)
@@ -377,7 +384,7 @@ export const register: Register = on => {
             key="prompt"
             rows={full ? 34 : 30}
             value={w.better}
-            submitLabel=" "
+            submitLabel=""
             onInput={value => {
               if (waiting !== null) waiting.better = value
             }}
@@ -397,7 +404,7 @@ export const register: Register = on => {
               key="change"
               placeholder="e.g. make it shorter, add the file paths"
               value={draft}
-              submitLabel=" "
+              submitLabel=""
               autoFocus
               onInput={value => {
                 draft = value
@@ -406,13 +413,11 @@ export const register: Register = on => {
             />
           </Box>
         )}
-        <Box flexDirection="row" gap={1} justifyContent="space-between">
-          <Box flexDirection="row" gap={1}>
-            {w.stage === 'shown' && <Button key="sendnew" label="Send" variant="primary" onPress={() => send($, waiting?.better ?? '')} />}
-            {w.stage === 'editing' && <Button key="stop" label="Stop change" onPress={() => stopChange($)} />}
-            {w.stage === 'failed' && <Button key="retry" label="Try again" variant="primary" onPress={() => write($)} />}
-            <Button key="asis" label="Send original" onPress={() => send($, w.original)} />
-          </Box>
+        <Box flexDirection="row" gap={1}>
+          {w.stage === 'shown' && <Button key="sendnew" label="Send" variant="primary" onPress={() => send($, waiting?.better ?? '', 'improved')} />}
+          {w.stage === 'editing' && <Button key="stop" label="Stop change" onPress={() => stopChange($)} />}
+          {w.stage === 'failed' && <Button key="retry" label="Try again" variant="primary" onPress={() => write($)} />}
+          <Button key="asis" label="Send original" onPress={() => send($, w.original, 'original')} />
           <Button key="cancel" label="Cancel" onPress={() => cancel($)} />
         </Box>
       </Box>

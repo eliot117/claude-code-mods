@@ -6,6 +6,7 @@ import {
   PLAYBOOK,
   formatStatus,
   resultHints,
+  scaledShots,
   staleCoordinateAction,
   tokensSaved,
   withScale,
@@ -93,6 +94,13 @@ function remember(r: Recent) {
 const clockOf = (ms: number) => (ms ? new Date(ms).toTimeString().slice(0, 8) : '')
 const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
 
+// Fire and forget: a toast is only a hint.
+function toast($: EngineInterface, text: string) {
+  void Promise.resolve()
+    .then(() => $.ui.toast(`${TITLE}: ${text}`))
+    .catch(() => undefined)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     try {
@@ -151,6 +159,7 @@ export const register: Register = on => {
         stopped++
         remember({ at: now, name, note: `stopped: step ${stale + 1} clicks a stale coordinate`, failed: true })
         $.ui.invalidate('ui.render')
+        if (!hidden) toast($, `stopped a ${e.actions.length}-step batch before it ran, step ${stale + 1} would have failed`)
         return {
           deny: `browser-boost: actions[${stale}] clicks by coordinate after a navigate with no screenshot in between, so it would fail. Batch navigate + find first, then click by ref in a second batch.`,
         }
@@ -170,7 +179,12 @@ export const register: Register = on => {
 
     const text = ran.text ?? ''
     calls++
-    saved += tokensSaved(text)
+    const spared = tokensSaved(text)
+    saved += spared
+    if (spared > 0 && !hidden) {
+      const { count, full } = scaledShots(text)
+      toast($, `${count === 1 ? 'screenshot' : `${count} screenshots`} ${k(full)} to ${k(full - spared)} tokens`)
+    }
     if (name === 'browser_batch') {
       batched++
       streak = 0

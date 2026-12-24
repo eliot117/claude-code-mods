@@ -92,6 +92,9 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(backup, 'backup handoff written').toBeDefined()
     expect(files[backup!], 'backup holds what was asked').toContain('Build the newsletter')
     expect(files[backup!], 'backup holds the last reply').toContain('Done, it is in drafts.')
+    const saved = toasts.filter(x => x.startsWith('Cache Clock: backup handoff saved'))
+    expect(saved.length, 'one backup toast').toBe(1)
+    expect(saved[0], 'file name and size').toMatch(/-backup\.md \((\d+ bytes|\d+\.\d KB)\)/)
     v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
     expect(await v.find({ text: /Copied to your clipboard|Copy failed/ }), 'the note says so').toBeDefined()
 
@@ -381,6 +384,12 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await clock.settle()
     expect(forks, 'exactly 30 pings').toBe(30)
     expect(toasts.join(' '), 'the stop toast names the cap').toContain('after 30 pings')
+    expect(toasts, 'a cold ping says it wrote').toContain('Cache Clock: ping 1 found the cache cold and wrote 182k tokens to it again')
+    expect(toasts, 'a warm ping says what it read').toContain('Cache Clock: ping 2 kept the cache warm, read 182k cached tokens instead of rewriting them (about a tenth of the cost of a cold rewrite)')
+    expect(toasts.filter(x => /ping \d+ (kept|found)/.test(x)).length, 'one per ping, the last one is the summary').toBe(29)
+    const summary = toasts.filter(x => x.includes('Pings made'))
+    expect(summary.length, 'one summary').toBe(1)
+    expect(summary[0], 'pings and total read').toContain(`Pings made: 30, read ${29 * 182}k cached tokens in total.`)
     v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
     expect(await v.find({ text: /Keeping warm/ }), 'off after the cap').toBeUndefined()
     expect(await v.find({ key: 'keepwarm' }), 'the button is back to Keep warm').toBeDefined()
@@ -443,7 +452,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
 
 type $T = Parameters<Body>[0]
 function coldWorld(on: Parameters<Body>[1], tokens: number, hidden = false) {
-  const w = { sent: [] as string[], box: '', canFill: true }
+  const w = { sent: [] as string[], box: '', canFill: true, toasts: [] as string[] }
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.env(on, { HOME: '/home/u' })
   const isSwitches = (e: unknown) => unix((e as { path: string }).path).endsWith('/.claude/mods/switches.json')
@@ -468,6 +477,10 @@ function coldWorld(on: Parameters<Body>[1], tokens: number, hidden = false) {
     return { text: e.text }
   })
   on('ui.render', async () => ({ type: 'Box', props: {}, children: [] }) as never)
+  on('ui.toast', async ($, e) => {
+    w.toasts.push((e as { text: string }).text)
+    return { value: undefined } as never
+  })
   return { w, clock }
 }
 const say = async ($: $T, text: string, kind = 'composer') =>
@@ -490,6 +503,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect((await say($, 'cold one')).drop !== undefined, 'cold is held').toBe(true)
     expect(w.sent).toEqual(['warm one', '/mods'])
     expect(w.box, 'the text stays in the box').toBe('cold one')
+    expect(w.toasts, 'one toast for the one hold').toEqual(['Cache Clock: held your message, the cache is cold. Sending it cold rewrites 182k tokens'])
     let v = await band($, surface)
     expect(await v.find({ text: /Cache cold, not sent/ }), 'asked in the row, even with the clock hidden').toBeDefined()
     expect(await v.find({ key: 'handoff' }), 'a big chat can hand off').toBeDefined()

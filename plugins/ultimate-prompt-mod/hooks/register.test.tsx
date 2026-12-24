@@ -10,7 +10,11 @@ type Reply = { text?: string; fail?: boolean; wait?: Promise<void> }
 function world(on: Parameters<Body>[1]) {
   mock.env(on, { HOME: '/home/u' })
   const clock = mock.clock(on)
-  const w = { pluginOnly: false, sent: [] as string[], box: '', canFill: true, reply: {} as Reply, systems: [] as string[], prompts: [] as string[], opened: 0, clock }
+  const w = { pluginOnly: false, sent: [] as string[], box: '', canFill: true, reply: {} as Reply, systems: [] as string[], prompts: [] as string[], toasts: [] as string[], opened: 0, clock }
+  on('ui.toast', async ($, e) => {
+    w.toasts.push(e.text)
+    return { value: undefined } as never
+  })
   // `pluginOnly`: the skill exists only as a synced plugin, as it does once the standalone copy is gone.
   on('fs.list', async ($, e) => {
     const path = e.path.split(String.fromCharCode(92)).join('/')
@@ -275,4 +279,29 @@ planner
   expect(await buttons($)).toEqual([])
   expect(w.systems).toEqual([])
   expect(w.sent.length).toEqual(3)
+})
+
+test('one toast each for the rewrite, an applied change and a send from the panel, with sizes', async ($, on) => {
+  const w = world(on)
+  await say($, OLD)
+  await press($, w, 'improve')
+  expect(w.toasts).toEqual(['Ultimate Prompt: Haiku improved it, 132 to 5 words. Not sent.'])
+  w.reply = { text: 'Plan it, shorter.' }
+  await type($, w, 'change', 'make it shorter')
+  expect(w.toasts[1]).toEqual('Ultimate Prompt: Haiku applied your change, 5 to 3 words. Not sent.')
+  await press($, w, 'sendnew', panel)
+  expect(w.toasts.slice(2)).toEqual(['Ultimate Prompt: sent the improved prompt, 3 words.'])
+})
+
+test('the panel says the original was sent; a failed rewrite and the row send toast nothing', async ($, on) => {
+  const w = world(on)
+  w.reply = { fail: true }
+  await say($, OLD)
+  await press($, w, 'improve')
+  expect(w.toasts).toEqual([])
+  await press($, w, 'asis', panel)
+  expect(w.toasts).toEqual(['Ultimate Prompt: sent the original prompt, 132 words.'])
+  await say($, tidy(130))
+  await press($, w, 'asis')
+  expect(w.toasts.length).toEqual(1)
 })

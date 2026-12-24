@@ -179,7 +179,8 @@ describe('notes not shorter than the text: correct, not a failure', () => {
     expect(p.drawn).not.toContain('#e5484d')
     // Nothing was saved, so nothing is counted as saved.
     expect(p.texts).not.toContain('Show the notes Claude got')
-    expect(p.texts).toContain('1 in this chat · Haiku')
+    expect(p.texts).not.toContain('in this chat')
+    expect(p.texts).toContain(' · Haiku')
   })
 
   test('a connector result: one request, plain result, blue tick', async ($, on) => {

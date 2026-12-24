@@ -2500,9 +2500,16 @@ export const register: Register = on => {
     const before = list.reduce((s, c) => s + (c.after === null ? 0 : c.before), 0)
     const after = list.reduce((s, c) => s + (c.after ?? 0), 0)
     const usd = handed.some(c => c.usd !== null) ? handed.reduce((s, c) => s + (c.usd ?? 0), 0) : null
-    const summary = list.length
-      ? [`${list.length} in this chat`, after ? `${fmt(before)} to ${fmt(after)} tokens` : '', handed.length ? `Haiku ${usdText(usd)}` : ''].filter(Boolean).join(' · ')
-      : 'Nothing handed to Haiku yet'
+    // The number done, bold in the Haiku teal; the rest dim after it.
+    const rest = list.length ? [after ? `${fmt(before)} to ${fmt(after)} tokens` : '', handed.length ? `Haiku ${usdText(usd)}` : ''].filter(Boolean).map(t => ` · ${t}`).join('') : ''
+    const summary = list.length ? (
+      <Box flexDirection="row">
+        <Text bold color={HAIKU}>{`${list.length}`}</Text>
+        {rest ? <Text dimColor wrap="wrap">{rest}</Text> : null}
+      </Box>
+    ) : (
+      <Text dimColor wrap="wrap">Nothing handed to Haiku yet</Text>
+    )
 
     const mascot = Svg ? (
       <Box key="mascot" width={9} flexShrink={0}>
@@ -2587,9 +2594,7 @@ export const register: Register = on => {
               </Text>
               <Button key="hide" label="Hide" dimColor onPress={() => undefined} />
             </Box>
-            <Text dimColor wrap="wrap">
-              {summary}
-            </Text>
+            {summary}
           </Box>
         </Box>
         {list.length ? null : <Text dimColor>A card shows up here each time a big file or connector result goes to Haiku.</Text>}

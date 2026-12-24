@@ -157,6 +157,9 @@ async function setWarm($: EngineInterface, w: Warm | null) {
   }
 }
 
+// Cache read tokens of every good ping since keep warm was last turned on, for the stop toast.
+let totalRead = 0
+
 function toast($: EngineInterface, text: string) {
   try {
     $.ui.toast(text)
@@ -205,17 +208,19 @@ async function startWarm($: EngineInterface): Promise<'on' | 'none' | 'needs-mes
   if (!c || !c.lastEnd) return 'none'
   // Keep warm never runs out of sight: it shows the clock first.
   if (hidden) await setHidden($, false)
+  totalRead = 0
   await setWarm($, { startedAt: await $.clock.now(), pings: 0, read: 0, write: 0, cold: false, error: '', sending: false, failures: 0, retryAt: 0 })
   await log($, `keep warm on (${c.ttlMs / 1000} s cache, ${short(c.tokens)} tokens)`)
   return 'on'
 }
 
-async function stopWarm($: EngineInterface, why: string, shout = true) {
+// summary: keep warm stopped by itself, so the toast also says what it did.
+async function stopWarm($: EngineInterface, why: string, shout = true, summary = false) {
   const w = await getWarm($)
   if (!w) return
   await setWarm($, null)
   await log($, `keep warm off after ${w.pings} pings: ${why}`)
-  if (shout) toast($, why)
+  if (shout) toast($, summary ? `Cache Clock: ${why} Pings made: ${w.pings}, read ${short(totalRead)} cached tokens in total.` : why)
 }
 
 // Once a second: sends the ping when the cache is 45 s from going cold, and keeps the caps.
@@ -224,8 +229,8 @@ async function warmTick($: EngineInterface) {
   if (!w || pinging || working) return
   if (off) return stopWarm($, 'Keep warm stopped: Cache Clock was turned off in /mods.')
   const now = await $.clock.now()
-  if (now - w.startedAt >= MAX_MS) return stopWarm($, 'Keep warm stopped after 2 hours. Type /keepwarm to start it again.')
-  if (w.pings >= MAX_PINGS) return stopWarm($, `Keep warm stopped after ${MAX_PINGS} pings. Type /keepwarm to start it again.`)
+  if (now - w.startedAt >= MAX_MS) return stopWarm($, 'Keep warm stopped after 2 hours. Type /keepwarm to start it again.', true, true)
+  if (w.pings >= MAX_PINGS) return stopWarm($, `Keep warm stopped after ${MAX_PINGS} pings. Type /keepwarm to start it again.`, true, true)
   if (now < w.retryAt) return
   const c = await getClock($)
   if (!c || !c.lastEnd) return
@@ -268,12 +273,21 @@ async function ping($: EngineInterface, start: number) {
     await setWarm($, { ...w, pings: n, read, write, cold: write > read, error: '', sending: false, failures: 0, retryAt: 0 })
     const c = await getClock($)
     if (c) await setClock($, { ...c, lastEnd: Math.max(c.lastEnd, start), now })
+    totalRead += read
+    // The last ping has no toast of its own: the stop summary below is the one toast.
+    if (n < MAX_PINGS)
+      toast(
+        $,
+        write > read
+          ? `Cache Clock: ping ${n} found the cache cold and wrote ${short(write)} tokens to it again`
+          : `Cache Clock: ping ${n} kept the cache warm, read ${short(read)} cached tokens instead of rewriting them (about a tenth of the cost of a cold rewrite)`,
+      )
   } else {
     const failures = w.failures + 1
     await setWarm($, { ...w, pings: n, error, sending: false, failures, retryAt: now + RETRY_MS })
-    if (failures >= MAX_FAILS) return stopWarm($, `Keep warm stopped: ${MAX_FAILS} pings in a row failed (${error}).`)
+    if (failures >= MAX_FAILS) return stopWarm($, `Keep warm stopped: ${MAX_FAILS} pings in a row failed (${error}).`, true, true)
   }
-  if (n >= MAX_PINGS) await stopWarm($, `Keep warm stopped after ${MAX_PINGS} pings. Type /keepwarm to start it again.`)
+  if (n >= MAX_PINGS) await stopWarm($, `Keep warm stopped after ${MAX_PINGS} pings. Type /keepwarm to start it again.`, true, true)
 }
 
 function warmLine(w: Warm, left: number): string {
@@ -426,6 +440,7 @@ async function holdCold($: EngineInterface, text: string) {
   if (!(await $.prompt.fill({ text, mode: 'replace' })).isFilled) return false
   setHeld($, { text, tokens: c.tokens, note: '' })
   await log($, `asked before a cold send of ${short(c.tokens)}`)
+  toast($, `Cache Clock: held your message, the cache is cold. Sending it cold rewrites ${short(c.tokens)} tokens`)
   return true
 }
 
@@ -507,6 +522,8 @@ ${last ? clean(last.text.trim().slice(0, 3000)) : '(none)'}
     const pad = (n: number) => String(n).padStart(2, '0')
     const path = `${dir}/${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}-backup.md`
     await $.fs.write(path, text)
+    const bytes = new TextEncoder().encode(text).length
+    toast($, `Cache Clock: backup handoff saved, ${path.slice(path.lastIndexOf('/') + 1)} (${bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`})`)
     const r = await copyText($, text).catch(err => ({ exitCode: 1, stderr: String(err) }))
     const where = path.replace(await homeFor($), '~')
     w.backupNote =

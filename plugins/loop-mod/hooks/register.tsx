@@ -240,8 +240,21 @@ export const register: Register = on => {
     if (!e.agentId) {
       await safely($, 'turn end', async () => {
         const now = await $.clock.now()
+        const before = await read($, loopAtom)
+        const run = before ? openRun(before) : undefined
         await change($, l => endRun(l, e.turnId, now, e.answer, e.isAborted, e.reason === 'error'))
         turn = { id: '', startedAt: 0 }
+        // Only a turn that was a run of the loop.
+        if (hidden || run?.turnId !== e.turnId) return
+        const loop = await read($, loopAtom)
+        if (!loop) return
+        const how = e.isAborted ? 'interrupted after' : e.reason === 'error' ? 'failed after' : 'done in'
+        const then = loop.status === 'stopped' ? 'loop stopped' : loop.nextAt ? `next at ${clockText(loop.nextAt)}` : 'waiting'
+        const said = `${TITLE}: run ${run.n} ${how} ${span((now - run.startedAt) / 1000)}, ${run.tools} tool ${run.tools === 1 ? 'call' : 'calls'}, ${then}`
+        // Fire and forget: a toast is only a hint.
+        void Promise.resolve()
+          .then(() => $.ui.toast(said))
+          .catch(() => undefined)
       })
     }
     return next(e)

@@ -110,7 +110,7 @@ const props = (bodyColumns = 60) =>
 
 for (const surface of ['desktop', 'terminal'] as const) {
   test(`two helpers get live cards, then both are done (${surface})`, { timeoutMs: 30000 }, async ($, on) => {
-    const { agents, statuses, opened, clock } = rig(on, {})
+    const { agents, statuses, opened, clock, toasts } = rig(on, {})
     await $.session.start({ source: 'startup', cwd: '/Users/test/vault', surface, isInteractive: true } as never)
     // A plain signature: the connector-typed one is too deep for tsc.
     const callTool = $.tool.call as unknown as (input: unknown) => Promise<unknown>
@@ -149,6 +149,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(await v.find({ text: /^Subagent tokens$/ }), 'subagent tokens tile from usage').toBeDefined()
     expect(await v.find({ text: /34k tokens/ }), 'card tokens').toBeDefined()
     expect(statuses[statuses.length - 1], 'still no footer status').toBeUndefined()
+    expect(toasts, 'one toast for the finished helper').toEqual(['Helper Desk: Read the research notes finished in 0:05, 34k tokens'])
 
     // The 2 s poll sees the second helper finish from $.agent.list().
     agents[1]!.status = 'completed'

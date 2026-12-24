@@ -453,6 +453,12 @@ async function finish($: EngineInterface, id: string, phase: HelperPhase, usage:
   hp.phase = phase
   hp.endedAt = await $.clock.now()
   await publish($)
+  if (hidden) return
+  const said = `${TITLE}: ${cut(oneLine(hp.description), 50)} ${phase === 'done' ? 'finished' : 'failed'} in ${clockTime(hp.endedAt - hp.startedAt)}${hp.hasUsage ? `, ${tokenText(hp.tokens)} tokens` : ''}`
+  // Fire and forget: a toast is only a hint.
+  void Promise.resolve()
+    .then(() => $.ui.toast(said))
+    .catch(() => undefined)
 }
 
 async function setOff($: EngineInterface, value: boolean) {

@@ -1,4 +1,4 @@
-import { test, expect } from 'claude-code/testing'
+import { test, expect, mock } from 'claude-code/testing'
 import { formatStatus, tokensSaved } from './lib.ts'
 
 const SHOT = 'mcp__Claude_Browser__computer'
@@ -124,6 +124,42 @@ test('tokensSaved counts every scaled screenshot against its full size', () => {
   expect(tokensSaved(two)).toBe(416 + 1033)
   expect(tokensSaved('Screenshot size: 400x305 0.5-scale view; coordinate frame: 800x609.')).toBe(487)
   expect(tokensSaved('Screenshot size: 800x609')).toBe(0)
+})
+
+/** Collects the toasts a test raises. */
+const toastsOf = (on: Parameters<Parameters<typeof test>[1]>[1]) => {
+  const toasts: string[] = []
+  on('ui.toast', (_$, e) => {
+    toasts.push((e as { text: string }).text)
+    return { value: undefined } as never
+  })
+  return toasts
+}
+
+test('a scaled screenshot raises one toast with its tokens before and after', async ($, on) => {
+  const toasts = toastsOf(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  let text = '0.6-scale view; coordinate frame: 1568x772.'
+  on('tool.call', { tool: SHOT }, () => ({ result: 'ok', text }))
+  await $.tool.call({ tool: SHOT, action: 'screenshot' })
+  text = 'clicked'
+  await $.tool.call({ tool: SHOT, action: 'left_click', coordinate: [1, 1] })
+  await clock.settle()
+  expect(toasts).toEqual(['Browser Boost: screenshot 1.6k to 581 tokens'])
+})
+
+test('a batch refused for a stale click raises one toast', async ($, on) => {
+  const toasts = toastsOf(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await $.tool.call({
+    tool: BATCH,
+    actions: [
+      { name: 'navigate', input: { url: 'example.com' } },
+      { name: 'computer', input: { action: 'left_click', coordinate: [400, 588] } },
+    ],
+  })
+  await clock.settle()
+  expect(toasts).toEqual(['Browser Boost: stopped a 2-step batch before it ran, step 2 would have failed'])
 })
 
 test('formatStatus shows savings only once there are some', () => {

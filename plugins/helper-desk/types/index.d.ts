@@ -69,6 +69,8 @@ declare module 'claude-code' {
       plan: BandPlan | null
       /** Shimmer tick for the step in progress; it counts only while one is in progress. */
       shimmer: number
+      /** Tick count of the desktop bar's drifting dots. */
+      drift: number
     }
   }
 }

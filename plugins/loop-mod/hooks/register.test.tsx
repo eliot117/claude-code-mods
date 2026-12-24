@@ -6,8 +6,12 @@ const props = { title: 'Loop', isFocused: false, bodyColumns: 60, placement: 'do
 const START = new Date(2026, 11, 8, 21, 0).getTime()
 
 // The hooks that stand for the engine.
-function engine(on: any, results: Record<string, unknown> = {}) {
+function engine(on: any, results: Record<string, unknown> = {}, toasts: string[] = []) {
   const opened: string[] = []
+  on('ui.toast', async (_: unknown, e: any) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
   on('session.start', async (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('session.id', async () => ({ value: 'sid-1' }))
   on('command.register', async () => ({ value: undefined }))
@@ -35,7 +39,8 @@ const done = (turnId: string, answer: string) => ({ turnId, answer, durationMs: 
 
 for (const surface of ['desktop', 'terminal'] as const) {
   test(`a self-paced loop runs, waits, runs again and ends (${surface})`, { timeoutMs: 20000 }, async ($, on) => {
-    const opened = engine(on)
+    const toasts: string[] = []
+    const opened = engine(on, {}, toasts)
     const clock = mock.clock(on, { now: START })
     await $.session.start({ source: 'startup', cwd: '/', surface, isInteractive: true } as never)
     await $.command.run({ command: 'loop', args: 'check the build', origin: { kind: 'composer' } } as never)
@@ -68,6 +73,11 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await $.tool.call({ tool: 'ScheduleWakeup', stop: true } as never)
     await $.turn.complete(done('t2', 'Build passed.'))
     expect(opened).toEqual(['loop-mod'])
+    await clock.settle()
+    expect(toasts, 'one toast per finished run').toEqual([
+      'Loop: run 1 done in 0s, 2 tool calls, next at 21:10',
+      'Loop: run 2 done in 0s, 1 tool call, loop stopped',
+    ])
 
     ui = await mount($, surface)
     expect(await says(ui, /Stopped/)).toBe(true)
@@ -102,7 +112,8 @@ test('a fixed-schedule loop is drawn from its cron job and stops when the job is
 })
 
 test('ordinary work draws nothing', { timeoutMs: 20000 }, async ($, on) => {
-  const opened = engine(on, { CronCreate: { id: 'x' } })
+  const toasts: string[] = []
+  const opened = engine(on, { CronCreate: { id: 'x' } }, toasts)
   mock.clock(on, { now: START })
   await $.session.start({ source: 'startup', cwd: '/', surface: 'terminal', isInteractive: true } as never)
   await $.turn.start({ text: 'remind me daily', turnId: 't1' } as never)
@@ -111,6 +122,8 @@ test('ordinary work draws nothing', { timeoutMs: 20000 }, async ($, on) => {
   expect(await says(ui, /^No loop$/)).toBe(true)
   expect(await ui.find({ type: 'Text', text: /Run history/ }), 'no history before a loop').toBeUndefined()
   expect(opened).toEqual([])
+  await $.turn.complete(done('t1', 'ok'))
+  expect(toasts, 'no toast for ordinary work').toEqual([])
   await ui.unmount()
 })
 

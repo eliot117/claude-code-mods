@@ -12,7 +12,12 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const store: Record<string, unknown> = {}
     const runs: { argv: readonly string[]; stdin?: string }[] = []
     let forkPrompt = ''
+    const toasts: string[] = []
 
+    on('ui.toast', async ($, e) => {
+      toasts.push((e as { text: string }).text)
+      return { value: undefined } as never
+    })
     on('session.start', async ($, e) => ({ cwd: e.cwd }) as never)
     on('command.register', async () => ({ value: undefined }) as never)
     on('tool.register', async () => ({ value: { tool: 'mcp__handoff__refresh' } }) as never)
@@ -109,6 +114,8 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(forkPrompt, 'fork prompt lists the skill').toContain('/plugin-authoring')
     expect(forkPrompt, 'fork prompt lists the link').toContain('https://claude.ai/artifact/abc')
     expect(forkPrompt, 'tmp paths dropped').not.toContain('/tmp/x')
+    expect(toasts, 'one toast for the saved handoff').toHaveLength(1)
+    expect(toasts[0], 'tokens before and after, and the file').toMatch(/^Handoff: 262k to ~\d+(\.\dk)? tokens, saved \S+build-the-refresh-mod\.md$/)
 
     await v.press({ key: 'copy' })
     const copied = runs.find(r => r.argv[0] === 'pbcopy')
@@ -134,6 +141,11 @@ for (const surface of ['desktop', 'terminal'] as const) {
     // Cache Clock left a request file for this chat.
     let requested = true
     const files: Record<string, string> = {}
+    const toasts: string[] = []
+    on('ui.toast', async ($, e) => {
+      toasts.push((e as { text: string }).text)
+      return { value: undefined } as never
+    })
     on('session.start', async ($, e) => ({ cwd: e.cwd }) as never)
     on('command.register', async () => ({ value: undefined }) as never)
     on('tool.register', async () => ({ value: { tool: 'mcp__handoff__refresh' } }) as never)
@@ -181,6 +193,8 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(await v.find({ key: 'open' }), 'failed: the draft can be opened').toBeDefined()
     const draft = Object.entries(files).find(([k]) => k.endsWith('-draft.md'))?.[1] ?? ''
     expect(draft, 'the draft holds the request').toContain('Write the newsletter')
+    expect(toasts, 'one toast for the saved draft').toHaveLength(1)
+    expect(toasts[0]).toMatch(/^Handoff: refresh failed, basic draft saved to \S+-draft\.md$/)
   })
 }
 

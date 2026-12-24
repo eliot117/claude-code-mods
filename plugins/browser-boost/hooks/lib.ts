@@ -66,6 +66,12 @@ export const tokensSaved = (text: string) =>
     ),
   )
 
+/** How many screenshots in a result were scaled down, and their tokens at full size. */
+export const scaledShots = (text: string) => {
+  const shots = [...text.matchAll(/([\d.]+)-scale view; coordinate frame: (\d+)x(\d+)/g)].filter(([, s]) => +s < 1)
+  return { count: shots.length, full: Math.round(shots.reduce((sum, [, , w, h]) => sum + imageTokens(+w, +h), 0)) }
+}
+
 /** The match count of a find result, or 0. */
 export const findMatches = (text: string) => Number(/Found (\d+) match/.exec(text)?.[1] ?? 0)
 

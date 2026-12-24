@@ -431,6 +431,13 @@ ${list(g.links)}
 `
 }
 
+// Fire and forget: a toast is only a hint.
+function toast($: EngineInterface, text: string) {
+  void Promise.resolve()
+    .then(() => $.ui.toast(text))
+    .catch(() => undefined)
+}
+
 async function run($: EngineInterface) {
   if (busy) return
   busy = true
@@ -503,6 +510,11 @@ async function run($: EngineInterface) {
     await log($, `ok ${tilde(saved)} ${text.split(/\s+/).length} words in ${Math.round(writeMs / 1000)} s`)
     // The full handoff replaces the draft.
     if (draftPath) await removeFile($, draftPath)
+    // About 4 characters to a token.
+    const made = Math.ceil(text.length / 4)
+    const after = `~${made < 1000 ? made : `${(made / 1000).toFixed(1)}k`}`
+    const file = tilde(saved).split('/').pop() ?? ''
+    toast($, context.tokens ? `Handoff: ${short(context.tokens)} to ${after} tokens, saved ${file}` : `Handoff: saved a ${after}-token handoff to ${file}`)
   } catch (err) {
     const p = await getPanel($)
     const steps = (p?.steps ?? freshSteps()).map((s, k) => (k === running && s.status === 'run' ? { ...s, status: 'fail' as const } : s))
@@ -516,6 +528,8 @@ async function run($: EngineInterface) {
       note: draftPath ? 'A basic draft is saved. Open it or copy it, or try again.' : '',
     })
     await log($, `failed at step ${running + 1}: ${why}`)
+    // Only when the draft really reached the disk.
+    if (draftPath && handoffPath === draftPath) toast($, `Handoff: refresh failed, basic draft saved to ${tilde(draftPath).split('/').pop()}`)
   } finally {
     ticker?.cancel()
     ticker = null

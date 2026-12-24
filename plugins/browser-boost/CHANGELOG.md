@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- A toast when screenshots are scaled down (tokens before and after) and when
+  a batch is stopped before a failing click. None while the mod is hidden.
+
 ## 0.3.1
 
 - Tokens-saved count now covers every scaled screenshot, measured against
