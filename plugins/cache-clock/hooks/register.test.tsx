@@ -259,7 +259,8 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await clock.settle()
 
     let v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
-    expect(await v.find({ text: /Each ping reads the chat from cache/ }), 'the tip line shows').toBeDefined()
+    expect(await v.find({ text: /Each ping reads the chat from cache/ }), 'the tip line is gone').toBeUndefined()
+    expect(await v.find({ text: /Reply now and/ }), 'the reply-now line is gone').toBeUndefined()
     expect(await v.find({ text: /\$/ }), 'no money amounts').toBeUndefined()
     await v.press({ key: 'keepwarm' })
     v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
@@ -361,7 +362,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     // The 60 s demo cache pings every 15 s, so 30 pings fit well inside the 2 hour cap.
     await $.command.run({ command: 'cacheclock', args: 'demo' } as never)
     const early = JSON.stringify(await $.command.run({ command: 'keepwarm', args: '' } as never))
-    expect(early, 'nothing to keep warm before the first reply').toContain('Nothing to keep warm yet')
+    expect(early, 'nothing to keep warm before the first reply').toContain("can't start yet")
     await $.turn.complete({ answer: '' } as never)
     await clock.settle()
     const said = JSON.stringify(await $.command.run({ command: 'keepwarm', args: '' } as never))

@@ -33,7 +33,7 @@
       "name": "cache-clock",
       "source": "./plugins/cache-clock",
       "description": "Counts down until the prompt cache goes cold, with a Keep warm button (Ben AI)",
-      "version": "0.5.4"
+      "version": "0.5.5"
     },
     {
       "name": "ultimate-prompt-mod",

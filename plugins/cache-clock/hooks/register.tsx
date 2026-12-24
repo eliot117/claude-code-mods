@@ -15,6 +15,7 @@ const BIG = 150_000
 const ASK_FROM = 50_000
 // Who typed it: only a person has buttons to press, or a box to send from again.
 const PERSON = new Set(['composer', 'bridge'])
+const NEEDS_MSG = 'Keep warm can\'t start yet: after a compact, reload or resume Claude Code has no last request to repeat. Send one message here, then type /keepwarm again.'
 const HELD = 'Not sent: the cache is cold. Press Send anyway above the box, or send it again.'
 const BAR = 20
 
@@ -28,7 +29,6 @@ const MAX_MS = 2 * 60 * 60_000
 const MAX_FAILS = 3
 const RETRY_MS = 20_000
 const PING_PROMPT = 'Reply with the single word: ok'
-const TIP = 'Each ping reads the chat from cache for a small part of the price (5 to 10%). Letting it go cold means writing it all again.'
 // Turns that are not the person typing: they do not count as "they are back".
 const BACKGROUND = new Set(['task-notification', 'scheduled-trigger', 'peer', 'peer-send-message', 'projects-relay', 'channel', 'coordinator', 'observer', 'observer-activity', 'auto-continuation'])
 
@@ -45,6 +45,8 @@ let demo = false
 let detected: 'unknown' | '5m' | '1h' = 'unknown'
 let working = false
 let pinging = false
+// True once this plugin has seen a main-chat reply finish: only then can a ping repeat the last request.
+let canFork = false
 // The message held back because the cache is cold, or null when the row is not showing.
 let held: { text: string; tokens: number; note: string } | null = null
 
@@ -163,9 +165,43 @@ function toast($: EngineInterface, text: string) {
   }
 }
 
-// Turns keep warm on. 'none' when there is no reply yet whose cache could be kept.
-async function startWarm($: EngineInterface): Promise<'on' | 'none'> {
-  const c = await getClock($)
+// After a compact, a plugin reload or a resume the clock has no reply to count from. The
+// chat's last reply is still in the transcript, with its time, so the clock is rebuilt from it.
+async function bootClock($: EngineInterface): Promise<Clock | null> {
+  try {
+    const tail = await transcriptTail($)
+    if (!tail) return null
+    const lines = tail.split(/\r?\n/).slice(1)
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      let j: { type?: string; isSidechain?: boolean; timestamp?: string; message?: { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } } }
+      try {
+        j = JSON.parse(lines[i] ?? '')
+      } catch {
+        continue
+      }
+      if (!j || j.type !== 'assistant' || j.isSidechain || !j.timestamp) continue
+      const at = Date.parse(j.timestamp)
+      if (!Number.isFinite(at)) continue
+      const u = j.message?.usage ?? {}
+      const tokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
+      await detect($).catch(() => undefined)
+      const now = await $.clock.now()
+      const c: Clock = { lastEnd: at, ...ttl(), tokens, now, note: '' }
+      await setClock($, c)
+      await log($, `clock rebuilt from the transcript: last reply ${Math.round((now - at) / 1000)} s ago, ${short(tokens)} tokens`)
+      return c
+    }
+  } catch (err) {
+    await log($, `clock rebuild failed: ${String(err).slice(0, 200)}`)
+  }
+  return null
+}
+
+// Turns keep warm on. 'none' when there is no reply at all whose cache could be kept.
+async function startWarm($: EngineInterface): Promise<'on' | 'none' | 'needs-message'> {
+  if (!canFork) return 'needs-message'
+  let c = await getClock($)
+  if (!c || !c.lastEnd) c = await bootClock($)
   if (!c || !c.lastEnd) return 'none'
   // Keep warm never runs out of sight: it shows the clock first.
   if (hidden) await setHidden($, false)
@@ -215,7 +251,7 @@ async function ping($: EngineInterface, start: number) {
   const n = (w0?.pings ?? 0) + 1
   if (r && !r.isAnswered && r.reason === 'nothing-to-fork') {
     await log($, `ping ${n}: nothing to fork yet`)
-    return stopWarm($, 'Keep warm stopped: there is no reply to keep warm yet.')
+    return stopWarm($, 'Keep warm stopped: after a compact, reload or resume Claude Code has no last request to repeat. Send one message here, then type /keepwarm again.')
   }
   const usage = r && 'usage' in r ? r.usage : null
   const read = usage?.cache_read_input_tokens ?? 0
@@ -638,6 +674,7 @@ export const register: Register = on => {
     // A helper's turn does not touch the main chat's cache.
     if (e.agentId === undefined) {
       working = false
+      canFork = true
       void restart($).catch(err => log($, `restart failed: ${String(err)}`))
     }
     return result
@@ -676,6 +713,7 @@ export const register: Register = on => {
   })
   on('session.compact', async ($, e, next) => {
     const result = await next(e)
+    canFork = false
     await setClock($, null).catch(() => undefined)
     return result
   })
@@ -701,14 +739,20 @@ export const register: Register = on => {
       return { text: 'Keep warm is off. Type /keepwarm to start it again.' }
     }
     if (w) return { text: 'Keep warm is already on. Type /keepwarm off to stop it.' }
-    if ((await startWarm($)) === 'none') return { text: "Nothing to keep warm yet. Keep warm works after Claude's first reply." }
+    const started = await startWarm($)
+    if (started === 'needs-message') return { text: NEEDS_MSG }
+    if (started === 'none') return { text: "Keep warm can't start yet: this chat has no reply to repeat. Send one message, then type /keepwarm again." }
     return { text: 'Keep warm is on: one small background ping about 45 s before the cache goes cold. It stops after 2 hours, 30 pings, or when you send a message. Type /keepwarm off to stop it.' }
   })
 
   on('ui.press', { plugin: 'cache-clock', element: 'keepwarm' }, async ($, e) => {
     if (off) return { element: e.element }
     if (await getWarm($)) await stopWarm($, 'Keep warm is off.')
-    else if ((await startWarm($)) === 'on') toast($, 'Keep warm is on. Type /keepwarm off to stop it.')
+    else {
+      const started = await startWarm($)
+      if (started === 'on') toast($, 'Keep warm is on. Type /keepwarm off to stop it.')
+      else if (started === 'needs-message') toast($, NEEDS_MSG)
+    }
     return { element: e.element }
   })
 
@@ -788,7 +832,6 @@ export const register: Register = on => {
     const w = await getWarm($)
     const warmButton = w ? <Button key="keepwarm" label="Stop keeping warm" onPress={noop} /> : <Button key="keepwarm" label="Keep warm" onPress={noop} />
     const warmRow = w ? <Text color={w.cold || w.error ? BAD : COLD}>{warmLine(w, left)}</Text> : null
-    const tip = <Text dimColor>{TIP}</Text>
 
     if (left > 0) {
       const share = left / c.ttlMs
@@ -807,7 +850,6 @@ export const register: Register = on => {
               <Text color={color}>{'━'.repeat(filled)}</Text>
               <Text dimColor>{'━'.repeat(BAR - filled)}</Text>
               <Text dimColor>{` ${lengthLabel(c)}.`}</Text>
-              <Text dimColor> Reply now and {cost} cost 5 to 10% as much.</Text>
             </Text>
             <Box flexDirection="row" gap={1}>
               {warmButton}
@@ -815,7 +857,6 @@ export const register: Register = on => {
             </Box>
           </Box>
           {warmRow}
-          {tip}
         </Box>
       )
     }
@@ -838,7 +879,6 @@ export const register: Register = on => {
         </Box>
         {warmRow}
         {c.note ? noteView({ Box, Text }, c.note) : null}
-        {tip}
       </Box>
     )
   })
