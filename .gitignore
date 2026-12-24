@@ -1,6 +1,8 @@
 # Not published: old or uninstalled mods
 /plugins/automode/
 /plugins/brain-dump/
+/plugins/cache-tax/
+/plugins/savvy-progress/
 
 # Secrets and local settings
 .env
