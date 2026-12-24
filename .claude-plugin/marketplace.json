@@ -81,6 +81,12 @@
       "source": "./plugins/mods",
       "description": "/mods switchboard to turn each mod on or off",
       "version": "0.6.5"
+    },
+    {
+      "name": "all-mods",
+      "source": "./plugins/all-mods",
+      "description": "Installs all the other mods in this marketplace in one step",
+      "version": "1.0.0"
     }
   ]
 }

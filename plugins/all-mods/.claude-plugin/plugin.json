@@ -1,0 +1,20 @@
+{
+  "name": "all-mods",
+  "version": "1.0.0",
+  "description": "Installs all the other mods in this marketplace in one step",
+  "dependencies": [
+    "pilot-mode",
+    "live-inventory",
+    "helper-desk",
+    "input-router",
+    "cache-clock",
+    "ultimate-prompt-mod",
+    "browser-boost",
+    "compact-mod",
+    "reflect-mod",
+    "handoff",
+    "loop-mod",
+    "replay-theater",
+    "mods"
+  ]
+}
