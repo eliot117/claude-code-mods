@@ -14,7 +14,7 @@ export type Clock = {
 }
 
 export type Warm = {
-  /** When keep warm was turned on, in ms: it stops by itself 2 hours later. */
+  /** When keep warm was turned on, in ms: it stops by itself 4 hours later. */
   startedAt: number
   /** Pings sent so far: it stops by itself after 30. */
   pings: number
@@ -32,10 +32,16 @@ export type Warm = {
   failures: number
   /** No new ping before this time, in ms (after a failure). */
   retryAt: number
+  /** Pressed on a cold cache: the next ping may rewrite it. */
+  rewrite?: boolean
+  /** Pings in a row that found the cache cold. */
+  colds?: number
+  /** Set when this keep warm follows a chat above this one: the person turned it on there. */
+  from?: string
 }
 
 declare module 'claude-code' {
   interface PluginState {
-    'cache-clock': { clock: Clock | null; warm: Warm | null }
+    'cache-clock': { clock: Clock | null; warm: Warm | null; declined: number }
   }
 }

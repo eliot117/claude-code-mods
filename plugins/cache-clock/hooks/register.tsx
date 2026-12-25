@@ -1,12 +1,17 @@
 import type { EngineInterface, ModelForkResult, Register } from 'claude-code'
 import { claudeDirOf, copyText, findPaths, isWin, mkdirs, ps, removeFile } from './platform'
+import { FLAG, RECORD, STALE, isFlag, ownRecord, parseFamily, type Family, type Flag } from './family'
 
 import type { Clock, Warm } from '../types'
 
 const CLOCK = { plugin: 'cache-clock', key: 'clock' } as const
 const WARM = { plugin: 'cache-clock', key: 'warm' } as const
+// The followed run this chat turned down, by its start time.
+const DECLINED = { plugin: 'cache-clock', key: 'declined' } as const
 
 const FIVE_MIN = 5 * 60_000
+// A followed cache with less than this left counts as cold.
+const COLD_MARGIN = 5_000
 const ONE_HOUR = 60 * 60_000
 const DEMO_MS = 60_000
 // A cold chat this big gets the handoff button: re-reading it costs the most.
@@ -24,8 +29,11 @@ const BAR = 20
 // tools, messages) with this one line after it, so the API reads the chat from its
 // cache and the cache's timer starts again. The fork never writes the transcript.
 const LEAD = 45_000
-const MAX_PINGS = 30
-const MAX_MS = 2 * 60 * 60_000
+// Keep warm covers 4 hours. A 5 min cache takes about 57 pings for that, a 1 hour cache 3.
+const MAX_PINGS = 65
+const MAX_MS = 4 * 60 * 60_000
+// A cache already good to within this of the 4 hours gets no more pings.
+const END_SLACK = 5 * 60_000
 const MAX_FAILS = 3
 const RETRY_MS = 20_000
 const PING_PROMPT = 'Reply with the single word: ok'
@@ -49,6 +57,9 @@ let pinging = false
 let canFork = false
 // The message held back because the cache is cold, or null when the row is not showing.
 let held: { text: string; tokens: number; note: string } | null = null
+// Who is above this chat, read once per chat id from its transcript.
+let kin: { sid: string; family: Family; until: number } | undefined
+let following = false
 
 // The /mods switchboard turns this mod off in every chat with switches.json.
 // "cache-clock:hidden": true in the same file hides the clock in every chat.
@@ -56,6 +67,8 @@ const NAME = 'cache-clock'
 const HIDE_KEY = `${NAME}:hidden`
 let off = false
 let hidden = false
+// The row's Hide button: hidden until the person's next message, in this chat only.
+let snoozed = false
 
 const switchesPath = ($: EngineInterface) => `${claudeDirOf($)}/mods/switches.json`
 
@@ -123,7 +136,7 @@ const ago = (ms: number) => {
 /** Where the cache length comes from: Anthropic's own reply, the demo, or a guess before the first reply. */
 function lengthLabel(c: Clock) {
   if (c.ttlSource === 'demo') return '60 s demo cache, this chat only'
-  if (c.ttlSource === 'detected') return `${c.ttlMs === ONE_HOUR ? '1 hour' : '5 min'} cache, as Anthropic's last reply set it`
+  if (c.ttlSource === 'detected') return `${c.ttlMs === ONE_HOUR ? '1 hour' : '5 min'} cache`
   return '5 min cache, a guess until the first reply'
 }
 
@@ -209,7 +222,9 @@ async function startWarm($: EngineInterface): Promise<'on' | 'none' | 'needs-mes
   // Keep warm never runs out of sight: it shows the clock first.
   if (hidden) await setHidden($, false)
   totalRead = 0
-  await setWarm($, { startedAt: await $.clock.now(), pings: 0, read: 0, write: 0, cold: false, error: '', sending: false, failures: 0, retryAt: 0 })
+  const at = await $.clock.now()
+  // Pressed on a cold cache: the person asked for that one rewrite.
+  await setWarm($, { startedAt: at, pings: 0, read: 0, write: 0, cold: false, error: '', sending: false, failures: 0, retryAt: 0, rewrite: c.lastEnd + c.ttlMs <= at })
   await log($, `keep warm on (${c.ttlMs / 1000} s cache, ${short(c.tokens)} tokens)`)
   return 'on'
 }
@@ -219,6 +234,7 @@ async function stopWarm($: EngineInterface, why: string, shout = true, summary =
   const w = await getWarm($)
   if (!w) return
   await setWarm($, null)
+  if (!w.from) await $.store.delete(`${FLAG}${sid}`).catch(() => undefined)
   await log($, `keep warm off after ${w.pings} pings: ${why}`)
   if (shout) toast($, summary ? `Cache Clock: ${why} Pings made: ${w.pings}, read ${short(totalRead)} cached tokens in total.` : why)
 }
@@ -229,17 +245,28 @@ async function warmTick($: EngineInterface) {
   if (!w || pinging || working) return
   if (off) return stopWarm($, 'Keep warm stopped: Cache Clock was turned off in /mods.')
   const now = await $.clock.now()
-  if (now - w.startedAt >= MAX_MS) return stopWarm($, 'Keep warm stopped after 2 hours. Type /keepwarm to start it again.', true, true)
+  if (now - w.startedAt >= MAX_MS) await decline($)
+  if (now - w.startedAt >= MAX_MS) return stopWarm($, 'Keep warm stopped after 4 hours. Type /keepwarm to start it again.', true, true)
+  if (w.pings >= MAX_PINGS) await decline($)
   if (w.pings >= MAX_PINGS) return stopWarm($, `Keep warm stopped after ${MAX_PINGS} pings. Type /keepwarm to start it again.`, true, true)
   if (now < w.retryAt) return
   const c = await getClock($)
   if (!c || !c.lastEnd) return
   if (c.lastEnd + c.ttlMs - now > LEAD) return
+  // A cache that went cold since (the computer slept) is not written again unasked.
+  if (!w.rewrite && c.lastEnd + c.ttlMs <= now) return stopWarm($, 'Keep warm stopped: this chat\'s cache had gone cold.', false)
+  // One more ping would only run the cache past the 4 hours.
+  if (c.lastEnd + c.ttlMs >= w.startedAt + MAX_MS - END_SLACK) {
+    await decline($)
+    return stopWarm($, 'Keep warm is done: that covers the 4 hours. Type /keepwarm to start it again.', true, true)
+  }
   pinging = true
-  void ping($, now).catch(async err => {
-    pinging = false
-    await log($, `ping failed: ${String(err)}`)
-  })
+  // Cleared only once the clock and the retry time are saved, or a tick pays for a second ping.
+  void ping($, now)
+    .catch(err => log($, `ping failed: ${String(err)}`))
+    .finally(() => {
+      pinging = false
+    })
 }
 
 async function ping($: EngineInterface, start: number) {
@@ -252,10 +279,10 @@ async function ping($: EngineInterface, start: number) {
   } catch (err) {
     thrown = String(err)
   }
-  pinging = false
   const n = (w0?.pings ?? 0) + 1
   if (r && !r.isAnswered && r.reason === 'nothing-to-fork') {
     await log($, `ping ${n}: nothing to fork yet`)
+    canFork = false
     return stopWarm($, 'Keep warm stopped: after a compact, reload or resume Claude Code has no last request to repeat. Send one message here, then type /keepwarm again.')
   }
   const usage = r && 'usage' in r ? r.usage : null
@@ -270,10 +297,13 @@ async function ping($: EngineInterface, start: number) {
   if (!w) return
   const now = await $.clock.now()
   if (ok) {
-    await setWarm($, { ...w, pings: n, read, write, cold: write > read, error: '', sending: false, failures: 0, retryAt: 0 })
+    // Pings that keep rewriting are not keeping anything warm, and each is paid in full.
+    const colds = write > read && !w.rewrite ? (w.colds ?? 0) + 1 : 0
+    await setWarm($, { ...w, pings: n, read, write, cold: write > read, error: '', sending: false, failures: 0, retryAt: 0, rewrite: false, colds })
     const c = await getClock($)
     if (c) await setClock($, { ...c, lastEnd: Math.max(c.lastEnd, start), now })
     totalRead += read
+    if (colds >= 2) return stopWarm($, 'Keep warm stopped: two pings in a row found the cache cold.', true, true)
     // The last ping has no toast of its own: the stop summary below is the one toast.
     if (n < MAX_PINGS)
       toast(
@@ -285,13 +315,109 @@ async function ping($: EngineInterface, start: number) {
   } else {
     const failures = w.failures + 1
     await setWarm($, { ...w, pings: n, error, sending: false, failures, retryAt: now + RETRY_MS })
+    if (failures >= MAX_FAILS) await decline($)
     if (failures >= MAX_FAILS) return stopWarm($, `Keep warm stopped: ${MAX_FAILS} pings in a row failed (${error}).`, true, true)
   }
+  if (n >= MAX_PINGS) await decline($)
   if (n >= MAX_PINGS) await stopWarm($, `Keep warm stopped after ${MAX_PINGS} pings. Type /keepwarm to start it again.`, true, true)
 }
 
+// The record lines of a transcript. A long one is streamed, never read whole.
+async function readRecords($: EngineInterface, path: string): Promise<string> {
+  if ((await $.fs.stat(path)).size <= 4 * 1024 * 1024) return String(await $.fs.read(path))
+  if (await isWin($)) {
+    const r = await ps(
+      $,
+      `$s=[IO.File]::Open($env:MODS_PATH,'Open','Read','ReadWrite'); $f=[IO.StreamReader]::new($s); try { while ($null -ne ($l=$f.ReadLine())) { if ($l.StartsWith($env:MODS_RECORD,[StringComparison]::Ordinal)) { [Console]::Out.Write($l + [char]10) } } } finally { $f.Close() }`,
+      { MODS_PATH: path, MODS_RECORD: RECORD },
+      { timeoutMs: 20_000 },
+    )
+    if (r.exitCode !== 0) throw new Error(r.stderr.slice(0, 200))
+    return r.stdout
+  }
+  const r = await $.process.run(['grep', `^${RECORD}`, path], { timeoutMs: 20_000 })
+  // grep answers 1 when no line matches.
+  if (r.exitCode > 1) throw new Error(r.stderr.slice(0, 200))
+  return r.stdout
+}
+
+async function family($: EngineInterface): Promise<Family | null> {
+  const now = await $.clock.now()
+  if (kin?.sid === sid && now < kin.until) return kin.family
+  const path = await transcriptPath($)
+  if (!path) return null
+  const line = ownRecord(sid, await readRecords($, path))
+  // No record may only mean not written yet: look again in a minute.
+  kin = { sid, family: parseFamily(sid, line), until: line ? Infinity : now + 60_000 }
+  return kin.family
+}
+
+// The flag of a chat above this one that is keeping warm right now, or null.
+async function flagAbove($: EngineInterface, now: number): Promise<{ from: string; flag: Flag } | null> {
+  const live: { from: string; flag: Flag }[] = []
+  for (const key of await $.store.keys()) {
+    if (!key.startsWith(FLAG) || key === `${FLAG}${sid}`) continue
+    const flag = await $.store.get(key)
+    if (!isFlag(flag) || now - flag.beat > MAX_MS) await $.store.delete(key).catch(() => undefined)
+    else if (now - flag.beat <= STALE) live.push({ from: key.slice(FLAG.length), flag })
+  }
+  // Nobody is keeping warm: no need to read the transcript.
+  if (!live.length) return null
+  const above = (await family($))?.above ?? []
+  return live.find(l => l.flag.ids.some(id => above.includes(id))) ?? null
+}
+
+// Every 5 s: tells nested chats this one is keeping warm, or follows a chat above.
+// Only a cache that is still hot is followed: a cold one is left cold.
+async function follow($: EngineInterface) {
+  // Reading a long transcript can outlast the 5 s: one run at a time.
+  if (following) return
+  following = true
+  try {
+    await followOnce($)
+  } finally {
+    following = false
+  }
+}
+
+async function followOnce($: EngineInterface) {
+  if (!sid || off || hidden) return
+  const now = await $.clock.now()
+  const w = await getWarm($)
+  if (w && !w.from) {
+    // A transcript that cannot be read must not stop the beat: followers would think this chat is gone.
+    const ids = (await family($).catch(() => null))?.mine ?? (kin?.sid === sid ? kin.family.mine : [sid])
+    // Stopped while the ids were read: nothing to share.
+    if (await getWarm($)) await $.store.set(`${FLAG}${sid}`, { startedAt: w.startedAt, beat: now, ids })
+    return
+  }
+  const up = await flagAbove($, now)
+  // Turned on or off by hand while that was read: leave it alone, look again next time.
+  if ((await getWarm($))?.startedAt !== w?.startedAt) return
+  if (w) {
+    if (!up) await stopWarm($, 'Keep warm stopped: the parent chat stopped keeping warm.', false)
+    return
+  }
+  if (!up || !canFork || working) return
+  if ((await $.state.get(DECLINED)).value === up.flag.startedAt) return
+  if (now - up.flag.startedAt >= MAX_MS) return
+  const c = await getClock($)
+  if (!c?.lastEnd || c.lastEnd + c.ttlMs - now <= COLD_MARGIN) return
+  if ((await getWarm($)) || working) return
+  totalRead = 0
+  await setWarm($, { startedAt: up.flag.startedAt, pings: 0, read: 0, write: 0, cold: false, error: '', sending: false, failures: 0, retryAt: 0, from: up.from })
+  await log($, `keep warm on, following ${up.from.slice(0, 8)} (${short(c.tokens)} tokens)`)
+  toast($, 'Cache Clock: keep warm is on here too, following the parent chat.')
+}
+
+// A followed run turned down here (by hand, or by its own limits) stays off.
+async function decline($: EngineInterface) {
+  const w = await getWarm($)
+  if (w?.from) await $.state.set(DECLINED, w.startedAt)
+}
+
 function warmLine(w: Warm, left: number): string {
-  const parts = ['Keeping warm']
+  const parts = [w.from ? 'Keeping warm with the parent chat' : 'Keeping warm']
   if (w.sending) parts.push(`sending ping ${w.pings + 1}`)
   else if (w.pings === 0) parts.push(`first ping in ${mmss(left - LEAD)}`)
   else parts.push(`ping ${w.pings}`, `next in ${mmss(left - LEAD)}`)
@@ -316,7 +442,7 @@ async function log($: EngineInterface, line: string) {
 // Reads which cache length this chat's replies were written with (5 min or 1 hour):
 // finds <config>/projects/*/<sid>.jsonl, reads its last 3 MB, and returns the cache length of
 // the newest main-thread reply. Was bin/ttl.py; in TypeScript no system needs Python.
-async function transcriptTail($: EngineInterface): Promise<string | null> {
+async function transcriptPath($: EngineInterface): Promise<string> {
   const projects = `${claudeDirOf($)}/projects`
   let path = ''
   for (const d of await $.fs.list(projects).catch(() => [])) {
@@ -326,6 +452,11 @@ async function transcriptTail($: EngineInterface): Promise<string | null> {
       break
     }
   }
+  return path
+}
+
+async function transcriptTail($: EngineInterface): Promise<string | null> {
+  const path = await transcriptPath($)
   if (!path) return null
   const TAIL = 3_000_000
   // $.fs.read stops at 4 MiB; a bigger transcript has only its tail read.
@@ -671,6 +802,9 @@ export const register: Register = on => {
       void tick($).catch(() => undefined)
       void warmTick($).catch(err => log($, `keep warm tick failed: ${String(err)}`))
     })
+    $.clock.every(5000, () => {
+      void follow($).catch(err => log($, `follow failed: ${String(err).slice(0, 200)}`))
+    })
     void detect($).catch(() => undefined)
     return next(e)
   })
@@ -703,6 +837,10 @@ export const register: Register = on => {
     const text = e.text.trim().toLowerCase()
     const own = text.startsWith('/keepwarm') || text.startsWith('/cacheclock') || text === PING_PROMPT.toLowerCase()
     if (!own && !BACKGROUND.has(e.origin?.kind ?? '')) {
+      if (snoozed) {
+        snoozed = false
+        $.ui.invalidate('ui.render')
+      }
       void stopWarm($, 'Keep warm stopped: you sent a message.').catch(() => undefined)
     }
     // Commands, background prompts and messages typed over a running turn are never held.
@@ -752,6 +890,7 @@ export const register: Register = on => {
     const arg = e.args.trim().toLowerCase()
     const w = await getWarm($)
     if (arg === 'off' || (arg !== 'on' && w)) {
+      await decline($)
       await stopWarm($, 'Keep warm is off.', false)
       return { text: 'Keep warm is off. Type /keepwarm to start it again.' }
     }
@@ -759,13 +898,15 @@ export const register: Register = on => {
     const started = await startWarm($)
     if (started === 'needs-message') return { text: NEEDS_MSG }
     if (started === 'none') return { text: "Keep warm can't start yet: this chat has no reply to repeat. Send one message, then type /keepwarm again." }
-    return { text: 'Keep warm is on: one small background ping about 45 s before the cache goes cold. It stops after 2 hours, 30 pings, or when you send a message. Type /keepwarm off to stop it.' }
+    return { text: 'Keep warm is on: one small background ping about 45 s before the cache goes cold. It keeps the cache warm for about 4 hours, and stops as soon as you send a message. Type /keepwarm off to stop it.' }
   })
 
   on('ui.press', { plugin: 'cache-clock', element: 'keepwarm' }, async ($, e) => {
     if (off) return { element: e.element }
-    if (await getWarm($)) await stopWarm($, 'Keep warm is off.')
-    else {
+    if (await getWarm($)) {
+      await decline($)
+      await stopWarm($, 'Keep warm is off.')
+    } else {
       const started = await startWarm($)
       if (started === 'on') toast($, 'Keep warm is on. Type /keepwarm off to stop it.')
       else if (started === 'needs-message') toast($, NEEDS_MSG)
@@ -808,10 +949,8 @@ export const register: Register = on => {
     return { element: e.element }
   })
   on('ui.press', { plugin: 'cache-clock', element: 'hide' }, async ($, e) => {
-    const wasWarm = (await getWarm($)) !== null
-    await stopWarm($, 'Keep warm stopped: Cache Clock is hidden.', false)
-    await setHidden($, true)
-    toast($, `Cache Clock hidden${wasWarm ? ' and keep warm stopped' : ''}. Type /cacheclock or open /mods to show it.`)
+    snoozed = true
+    $.ui.invalidate('ui.render')
     return { element: e.element }
   })
 
@@ -840,14 +979,31 @@ export const register: Register = on => {
       )
     }
     const c = await getClock($)
-    if (hidden || !c || !c.lastEnd || working || e.props.isWorking || e.props.hasSurvey) return next(e)
+    if (hidden || snoozed || e.props.hasSurvey) return next(e)
     const rest = await next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     const noop = () => undefined
+    // No countdown yet, or a turn is running: the row stays, with a line saying so.
+    if (!c || !c.lastEnd || working || e.props.isWorking) {
+      const busy = working || e.props.isWorking
+      const warm = await getWarm($)
+      return (
+        <Box flexDirection="column">
+          {rest}
+          <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+            <Text color={busy ? GOOD : COLD}>{busy ? '◷ Cache warm, in use while Claude works.' : '◷ Cache clock starts after the first reply.'}</Text>
+            <Box flexDirection="row" gap={1}>
+              <Button key="keepwarm" label={warm ? 'Stop keeping warm' : 'Keep warm'} onPress={noop} />
+              <Button key="hide" label="Hide" role="dismiss" onPress={noop} />
+            </Box>
+          </Box>
+        </Box>
+      )
+    }
     const left = c.lastEnd + c.ttlMs - c.now
     const cost = `${short(c.tokens)} tokens`
     const w = await getWarm($)
-    const warmButton = w ? <Button key="keepwarm" label="Stop keeping warm" onPress={noop} /> : <Button key="keepwarm" label="Keep warm" onPress={noop} />
+    const warmButton = w ? <Button key="keepwarm" label="Stop keeping warm" onPress={noop} /> : <Button key="keepwarm" label={left > 0 ? 'Keep warm' : `Keep warm (${short(c.tokens)})`} onPress={noop} />
     const warmRow = w ? <Text color={w.cold || w.error ? BAD : COLD}>{warmLine(w, left)}</Text> : null
 
     if (left > 0) {

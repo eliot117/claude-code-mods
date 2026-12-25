@@ -12,6 +12,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const store: Record<string, unknown> = { demo: true }
     on('session.start', async ($, e) => ({ cwd: e.cwd }) as never)
     on('turn.start', async () => ({}) as never)
+    on('prompt.submit', async ($, e) => ({ text: (e as { text: string }).text }) as never)
     on('command.register', async () => ({ value: undefined }) as never)
     const clock = mock.clock(on, { now: 1_000_000 })
     on('session.id', async () => ({ value: 'sid' }) as never)
@@ -60,7 +61,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await $.session.start({ source: 'startup', cwd: '/Users/test/vault', surface, isInteractive: true } as never)
 
     let v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
-    expect(await v.find({ key: 'hide' }), 'nothing before the first reply').toBeUndefined()
+    expect(await v.find({ text: /starts after the first reply/ }), 'the row is there before the first reply').toBeDefined()
 
     await $.turn.complete({ answer: '' } as never)
     await clock.settle()
@@ -68,7 +69,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
     expect(await v.find({ text: /Cache\ warm/ }), 'warm with time left').toBeDefined()
     expect(await v.find({ text: /4:30/ }), '4:30 left after 30 s of a 5 min cache').toBeDefined()
-    expect(await v.find({ text: /5 min cache, as Anthropic's last reply set it/ }), 'says where the length comes from').toBeDefined()
+    expect(await v.find({ text: /5 min cache/ }), 'says where the length comes from').toBeDefined()
     expect(store.demo, 'the old demo setting is cleared').toBe(false)
     expect(await v.find({ key: 'handoff' }), 'no handoff while warm').toBeUndefined()
 
@@ -101,15 +102,17 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await v.press({ key: 'hide' })
     v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
     expect(await v.find({ key: 'hide' }), 'hidden').toBeUndefined()
-    const sw = Object.keys(files).find(k => k.endsWith('/.claude/mods/switches.json')) ?? ''
-    expect(JSON.parse(files[sw] ?? '{}'), 'Hide writes the shared flag').toEqual({ 'cache-clock:hidden': true })
-    expect(toasts.join(' '), 'the toast names the way back').toContain('/cacheclock')
+    expect(Object.keys(files).some(k => k.endsWith('/.claude/mods/switches.json')), 'Hide saves nothing').toBe(false)
 
-    // A new reply does not bring it back: only /cacheclock or /mods does.
+    // Hidden through this reply, back with the next message.
     await $.turn.complete({ answer: '' } as never)
     await clock.settle()
     v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
-    expect(await v.find({ text: /Cache\ warm/ }), 'still hidden after a reply').toBeUndefined()
+    expect(await v.find({ key: 'hide' }), 'still hidden after the reply').toBeUndefined()
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' } } as never)
+    await clock.settle()
+    v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
+    expect(await v.find({ key: 'hide' }), 'back with the next message').toBeDefined()
   })
 }
 
@@ -210,6 +213,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
 
 for (const surface of ['desktop', 'terminal'] as const) {
   test(`keep warm: the button turns it on, a ping fires before expiry, a prompt stops it (${surface})`, { timeoutMs: 60000 }, async ($, on) => {
+    on('prompt.submit', async ($, e) => ({ text: (e as { text: string }).text }) as never)
     const files: Record<string, string> = {}
     const toasts: string[] = []
     const forks: string[] = []
@@ -250,7 +254,6 @@ for (const surface of ['desktop', 'terminal'] as const) {
       forks.push((e as { prompt: string }).prompt)
       return { value: { isAnswered: true, text: 'ok', usage: { input_tokens: 12, output_tokens: 1, cache_read_input_tokens: 182_000, cache_creation_input_tokens: 0 } } } as never
     })
-    on('prompt.submit', async ($, e) => ({ text: (e as { text: string }).text }) as never)
     on('turn.complete', async () => ({ text: '' }) as never)
     on('ui.render', { component: 'AbovePrompt' }, async ($, e) => {
       const { Text } = $.ui.resolve(e)
@@ -305,7 +308,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
 }
 
 for (const surface of ['desktop', 'terminal'] as const) {
-  test(`keep warm stops by itself after 30 pings, and says when the cache had gone cold (${surface})`, { timeoutMs: 120000 }, async ($, on) => {
+  test(`keep warm stops by itself after 65 pings, and says when the cache had gone cold (${surface})`, { timeoutMs: 120000 }, async ($, on) => {
     const files: Record<string, string> = {}
     const store: Record<string, unknown> = {}
     const toasts: string[] = []
@@ -362,7 +365,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     })
     const props = { isWorking: false, hasSurvey: false, maxRows: 10, bodyColumns: 120 } as never
     await $.session.start({ source: 'startup', cwd: '/Users/test/vault', surface, isInteractive: true } as never)
-    // The 60 s demo cache pings every 15 s, so 30 pings fit well inside the 2 hour cap.
+    // The 60 s demo cache pings every 15 s, so 65 pings fit well inside the 4 hour cap.
     await $.command.run({ command: 'cacheclock', args: 'demo' } as never)
     const early = JSON.stringify(await $.command.run({ command: 'keepwarm', args: '' } as never))
     expect(early, 'nothing to keep warm before the first reply').toContain("can't start yet")
@@ -380,16 +383,16 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(await v.find({ text: /the cache had gone cold, so ping 1 wrote 182k tokens to it again/ }), 'cold write said plainly').toBeDefined()
     cold = false
 
-    for (let i = 0; i < 600 && forks < 31; i++) await clock.advance(1000)
+    for (let i = 0; i < 1300 && forks < 66; i++) await clock.advance(1000)
     await clock.settle()
-    expect(forks, 'exactly 30 pings').toBe(30)
-    expect(toasts.join(' '), 'the stop toast names the cap').toContain('after 30 pings')
+    expect(forks, 'exactly 65 pings').toBe(65)
+    expect(toasts.join(' '), 'the stop toast names the cap').toContain('after 65 pings')
     expect(toasts, 'a cold ping says it wrote').toContain('Cache Clock: ping 1 found the cache cold and wrote 182k tokens to it again')
     expect(toasts, 'a warm ping says what it read').toContain('Cache Clock: ping 2 kept the cache warm, read 182k cached tokens instead of rewriting them (about a tenth of the cost of a cold rewrite)')
-    expect(toasts.filter(x => /ping \d+ (kept|found)/.test(x)).length, 'one per ping, the last one is the summary').toBe(29)
+    expect(toasts.filter(x => /ping \d+ (kept|found)/.test(x)).length, 'one per ping, the last one is the summary').toBe(64)
     const summary = toasts.filter(x => x.includes('Pings made'))
     expect(summary.length, 'one summary').toBe(1)
-    expect(summary[0], 'pings and total read').toContain(`Pings made: 30, read ${29 * 182}k cached tokens in total.`)
+    expect(summary[0], 'pings and total read').toContain(`Pings made: 65, read ${64 * 182}k cached tokens in total.`)
     v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
     expect(await v.find({ text: /Keeping warm/ }), 'off after the cap').toBeUndefined()
     expect(await v.find({ key: 'keepwarm' }), 'the button is back to Keep warm').toBeDefined()
@@ -545,4 +548,54 @@ test('under 50k tokens a cold send goes straight through', { timeoutMs: 30000 },
   await clock.advance(6 * 60_000)
   expect((await say($, 'small')).drop).toBeUndefined()
   expect(w.sent).toEqual(['small'])
+})
+
+// Keep warm must never pay for rewrites nobody asked for.
+async function warmWorld($: $T, on: Parameters<Body>[1], ping: (n: number) => 'read' | 'write' | 'fail') {
+  const { w, clock } = coldWorld(on, 182_000)
+  const seen = { forks: 0 }
+  on('store.set', async () => ({ value: undefined }) as never)
+  on('store.delete', async () => ({ value: undefined }) as never)
+  on('store.keys', async () => ({ value: [] }) as never)
+  on('model.fork', async () => {
+    const kind = ping(++seen.forks)
+    if (kind === 'fail') return { value: { isAnswered: false, reason: 'api-error', error: 'overloaded', status: 529 } } as never
+    const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: kind === 'read' ? 182_000 : 0, cache_creation_input_tokens: kind === 'write' ? 182_000 : 0 }
+    return { value: { isAnswered: true, text: 'ok', usage } } as never
+  })
+  await reply($, clock, 'desktop')
+  await $.command.run({ command: 'cacheclock', args: 'demo' } as never)
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) await clock.advance(1000)
+    await clock.settle()
+  }
+  const warm = () => $.command.run({ command: 'keepwarm', args: '' } as never)
+  return { w, seen, run, warm }
+}
+
+test('keep warm stops after two pings in a row find the cache cold', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, seen, run, warm } = await warmWorld($, on, () => 'write')
+  await warm()
+  await run(120)
+  expect(seen.forks, 'two paid rewrites, no more').toBe(2)
+  expect(w.toasts.join(' ')).toContain('two pings in a row found the cache cold')
+})
+
+test('pressed on a cold cache, keep warm rewrites it once and carries on', { timeoutMs: 30000 }, async ($, on) => {
+  const { seen, run, warm } = await warmWorld($, on, n => (n === 1 ? 'write' : 'read'))
+  await run(90)
+  await warm()
+  await run(40)
+  expect(seen.forks, 'the rewrite, then ordinary pings').toBeGreaterThan(1)
+})
+
+test('a cache that went cold while keep warm was on is not written again', { timeoutMs: 30000 }, async ($, on) => {
+  // Turned on with 10 s left: the ping fails, and the retry 20 s later would find the cache run out.
+  const { seen, run, warm } = await warmWorld($, on, n => (n === 1 ? 'fail' : 'write'))
+  await run(50)
+  await warm()
+  await run(120)
+  expect(seen.forks, 'no ping once cold').toBe(1)
+  const v = await band($, 'desktop')
+  expect(await v.find({ text: /Keeping warm/ }), 'keep warm is off').toBeUndefined()
 })

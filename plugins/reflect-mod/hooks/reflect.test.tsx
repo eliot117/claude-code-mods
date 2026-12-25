@@ -242,6 +242,21 @@ test('/reflect-mod un-pauses and checks the given text, whatever its length', as
   expect(w.asked).toEqual([long])
 })
 
+test('the command works anywhere in a message: at the end, or as "/ reflect mod"', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await say($, w, 'always use pnpm in this repo /reflect-mod')
+  await say($, w, '/ reflect mod never commit without asking')
+  expect(w.asked).toEqual(['always use pnpm in this repo', 'never commit without asking'])
+})
+
+test('/reflect-mod always offers the Save choices, even when the check finds no rule', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await say($, w, '/reflect-mod a bit means a little bit more than its current size')
+  expect(await rows($)).toHaveLength(1)
+})
+
 const vaultButtons = async ($: Engine) => {
   const ui = await mount($)
   const found = (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('vault:')).length

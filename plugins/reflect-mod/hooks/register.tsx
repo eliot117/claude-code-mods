@@ -38,11 +38,20 @@ const SECRET = [
 // The module's own: a reload drops them; the store keeps the learnings themselves.
 let model = 'haiku'
 let isDraining = false
+// Cards put away with Hide, until the person's next message. They stay waiting.
+const putAway = new Set<string>()
 /** Saves to CLAUDE.md files run one after another inside this session. */
 let writing: Promise<unknown> = Promise.resolve()
 /** `force` skips the paused switch: /reflect-mod turns reflect on and checks that one message. */
 const queue: { text: string; force: boolean }[] = []
 const HOOK = /^\/reflect-mod(?:\s+([\s\S]*))?$/i
+/** The command written anywhere in a message: "my prompt /reflect-mod", "/ reflect mod my prompt". */
+const HOOK_ANYWHERE = /(^|\s)\/\s?reflect[- ]mod\b/i
+/** The message without the command, or null when it does not contain it. */
+function withoutHook(text: string): string | null {
+  const m = HOOK_ANYWHERE.exec(text)
+  return m === null ? null : (text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length)).replace(/[ \t]+\n/g, '\n').trim()
+}
 
 /** Ordered word pairs, short words kept: "pnpm, not npm" and "npm, not pnpm" share none. */
 export function pairs(s: string) {
@@ -180,7 +189,7 @@ async function readText($: EngineInterface, path: string) {
 }
 
 /** Adds a learning, counts a repeat of a waiting or saved one, or keeps an explicit one apart from a skipped twin. */
-async function record($: EngineInterface, v: Verdict, root: string, isExplicit: boolean) {
+async function record($: EngineInterface, v: Verdict, root: string, isExplicit: boolean): Promise<'new' | 'waiting' | 'saved'> {
   const now = await $.clock.now()
   const list = await items($)
   const same = list.find(
@@ -193,7 +202,7 @@ async function record($: EngineInterface, v: Verdict, root: string, isExplicit: 
     same.count += 1
     same.lastAt = now
     await saveItems($, list)
-    return
+    return same.status === 'pending' ? 'waiting' : 'saved'
   }
   const target = await readText($, await fileFor($, v.scope, root))
   const isKnown = target
@@ -211,6 +220,7 @@ async function record($: EngineInterface, v: Verdict, root: string, isExplicit: 
     confidence: v.confidence,
   })
   await saveItems($, list)
+  return isKnown ? 'saved' : 'new'
 }
 
 /** The text of the assistant's last reply, for the check's context. */
@@ -237,17 +247,37 @@ async function checkOne($: EngineInterface, text: string, force = false) {
     await record($, { isRule: true, rule, scope: 'global', confidence: 1 }, root, true)
     return
   }
-  const r = await $.model.complete({
-    model,
-    system: SYSTEM,
-    prompt: checkPrompt(text, await lastReply($), root),
-    maxTokens: 300,
-    timeoutMs: 30000,
-  })
-  if (!r.isAnswered) return
-  const v = parseVerdict(r.text)
-  if (v === undefined || !v.isRule || v.confidence < MIN_CONFIDENCE) return
-  await record($, v, root, false)
+  let r: Awaited<ReturnType<typeof $.model.complete>> | null = null
+  try {
+    r = await $.model.complete({
+      model,
+      system: SYSTEM,
+      prompt: checkPrompt(text, await lastReply($), root),
+      maxTokens: 300,
+      timeoutMs: 30000,
+    })
+  } catch (err) {
+    if (!force) throw err
+  }
+  let v = r !== null && r.isAnswered ? parseVerdict(r.text) : undefined
+  if (v === undefined || !v.isRule || v.confidence < MIN_CONFIDENCE) {
+    if (!force) return
+    // Asked for by hand: the person wants the Save choices, so the message itself is offered as the rule.
+    const rule = cleanRule(text)
+    if (rule === undefined) {
+      $.ui.toast('reflect: no reusable rule found, and the message is too long or private to offer as one')
+      return
+    }
+    v = { isRule: true, rule, scope: 'global', confidence: 1 }
+  }
+  const done = await record($, v, root, force)
+  if (force) {
+    $.ui.toast(
+      done === 'saved'
+        ? 'reflect: that rule is already saved in a CLAUDE.md'
+        : 'reflect: rule found - pick Save above the prompt (this chat, this project or every chat)',
+    )
+  }
 }
 
 /** Works through the queue one prompt at a time; each found rule shows at once, and one failure stops nothing. */
@@ -401,9 +431,19 @@ export const register: Register = (on, options) => {
   // Only cheap checks here: the prompt goes on at once, the work runs on a timer.
   on('prompt.submit', ($, e, next) => {
     const text = e.text.trim()
+    if (putAway.size && HUMAN.has(e.origin.kind)) {
+      putAway.clear()
+      $.ui.invalidate('ui.render')
+    }
     const hook = HOOK.exec(text)
     if (hook !== null) {
       $.clock.after(0, () => void forceCheck($, hook[1]?.trim() ?? '').catch(() => undefined))
+      return next(e)
+    }
+    // The command inside a longer message: check that message, without the command words.
+    const inText = HUMAN.has(e.origin.kind) ? withoutHook(text) : null
+    if (inText !== null) {
+      $.clock.after(0, () => void forceCheck($, inText).catch(() => undefined))
       return next(e)
     }
     const isCandidate =
@@ -454,7 +494,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const list = await read($, pending)
+    const list = (await read($, pending)).filter(l => !putAway.has(l.id))
     if (list.length === 0) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
     const below = await next(e)
@@ -480,6 +520,14 @@ export const register: Register = (on, options) => {
               />
               <Button key={`edit:${l.id}`} label="Edit" onPress={() => edit($, l)} />
               <Button key={`skip:${l.id}`} label="Skip" onPress={() => skip($, l)} />
+              <Button
+                key={`hide:${l.id}`}
+                label="Hide"
+                onPress={() => {
+                  putAway.add(l.id)
+                  $.ui.invalidate('ui.render')
+                }}
+              />
             </Box>
           </Box>
         ))}
