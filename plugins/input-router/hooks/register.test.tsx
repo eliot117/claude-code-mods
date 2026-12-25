@@ -194,3 +194,24 @@ describe('notes not shorter than the text: correct, not a failure', () => {
     expect(p.drawn).toContain('"color":"#3b82f6"')
   })
 })
+
+describe('Graphify agents get exact text', () => {
+  for (const type of ['graphify-runner', 'graphify-extractor']) {
+    test(`${type}: file and connector results pass unchanged`, async ($, on) => {
+      const h = harness(on)
+      on('agent.list', () => ({ value: [{ id: 'g1', type }] }))
+      const file = (await $.tool.call({ tool: 'Read', file_path: FILE, agentId: 'g1' } as never)) as any
+      expect(file.result.file.content).toBe(BODY)
+      const got = (await $.tool.call({ tool: 'mcp__crm__list', agentId: 'g1' } as never)) as any
+      expect(got.result).toBe(DATA)
+      expect(h.calls.length).toBe(0)
+    })
+  }
+
+  test('another agent still gets notes', async ($, on) => {
+    const h = harness(on)
+    on('agent.list', () => ({ value: [{ id: 'o1', type: 'general-purpose' }] }))
+    expect(noted(await $.tool.call({ tool: 'Read', file_path: FILE, agentId: 'o1' } as never))).toBe(true)
+    expect(h.calls.length).toBe(1)
+  })
+})

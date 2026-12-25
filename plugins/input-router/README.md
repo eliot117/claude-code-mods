@@ -18,6 +18,7 @@ Everything under the limits passes through untouched. The connector limit stays 
 ### The four guards (v0.3)
 
 - **A, edit escape:** a ranged Read of under 100 lines that is also under 2,000 tokens passes as exact text, so Edit still works. It still counts for guard D. A short range of long lines over 2,000 tokens gets the notes (v0.3.1); for exact text there, Claude reads a smaller limit.
+- **Graphify agents:** `graphify-runner` and `graphify-extractor` get every Read, Bash and connector result word for word (v0.4.2).
 - **B, instruction files:** `SKILL.md` and any file under a `skills/` folder, `CLAUDE.md`, `AGENTS.md`, memory files (`~/.claude/projects/*/memory/`), `settings.json`, `settings.local.json` and `switches.json` pass word for word, by Read or by Bash.
 - **C, find-style grep:** `grep -l`, `-L`, `-c`, `--files`, `--files-with-matches`, `--count`, `rg --files`, `find`, `ls` and the like pass, however big. The log says `pass: find-style grep`. A grep with `-A`, `-B` or `-C` context is a read.
 - **D, piece counter:** per chat and per subagent, the mod counts the lines of each big file Claude has pulled in raw. Once that passes 50% of the file, the next piece of 100 lines or more gets the file's notes, with a line on how to ask for an exact range. This covers saved `tool-results` files that subagents page through with Read ranges or `sed -n`. A Read of under 100 lines past 50% still passes (guard A), with one line that says so. The edit escape is for Read only: a Bash print past 50% gets the notes at any size.
@@ -119,6 +120,7 @@ To turn one part off in every chat, add `"input-router:file": false` (or `:conne
 
 ## History
 
+- v0.4.2, 2026-12-25: the two Graphify agents get exact text; nothing of theirs is turned into notes.
 - v0.4.0, 2026-12-14: a failed Haiku request is retried, 3 tries in all, then the whole file or result passes unchanged (connectors no longer get the trimmed result). One request may take 2 minutes (was 3), 6 minutes per hand-off. "Notes were not shorter" shows a yellow tick, not a red X.
 - v0.3.1, 2026-11-03: the edit escape checks tokens too. In the files demo, Claude read five long-line transcripts in two 76-line halves (about 7,500 tokens each) and all ten reads passed, so the demo saved 0 tokens. Now a range under 100 lines that is over 2,000 tokens gets the notes.
 - v0.3.0, 2026-11-03: the file limit dropped from 8,000 to 2,000 tokens (Bash: 8,000 characters). Every read over the limit is routed, including ranges that start past line 1. Four guards: edit escape under 100 lines, instruction files word for word, find-style grep passes, and a 50% piece counter per chat and subagent. Haiku gets the last real request (up to 12,000 characters) and Claude's reason. Notes are keyed by the request too. The ledger "before" for an over-cap connector result is the saved file, not core's preview.

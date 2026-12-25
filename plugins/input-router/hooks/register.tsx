@@ -1493,6 +1493,23 @@ function isFiller(text: string) {
   return words.every(w => FILLER.has(w))
 }
 
+// Graphify's two agents build their graph from exact file text, so nothing they read or run is turned into notes.
+const EXACT_AGENTS = /^graphify-(runner|extractor)$/
+const agentTypes = new Map<string, string>()
+async function wantsExact($: EngineInterface, agentId: string | undefined): Promise<boolean> {
+  if (agentId === undefined) return false
+  let type = agentTypes.get(agentId)
+  if (type === undefined) {
+    try {
+      type = (await $.agent.list()).find(a => a.id === agentId)?.type
+    } catch {
+      return false
+    }
+    if (type !== undefined) agentTypes.set(agentId, type)
+  }
+  return type !== undefined && EXACT_AGENTS.test(type)
+}
+
 // What the call was for: the person's last real request and Claude's last words before the call. A short go-on
 // reply ("yes", "do it") is stepped over to the request before it; if every reply is one, the newest is used.
 // In a subagent the transcript is its own, so the request is the subagent's prompt.
@@ -2318,7 +2335,7 @@ export const register: Register = on => {
 
   // ---------- file ----------
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
-    if (!(await partOn($, 'file'))) return next(e)
+    if (!(await partOn($, 'file')) || (await wantsExact($, e.agentId))) return next(e)
     const ext = extOf(e.file_path)
     // Image files belong to Efficient Browser Use; notebooks keep their cells.
     if (IMAGE_EXT.has(ext) || ext === 'ipynb') return next(e)
@@ -2412,6 +2429,7 @@ export const register: Register = on => {
   // ---------- Bash: file reads and API calls through the shell ----------
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (e.run_in_background || !((await partOn($, 'file')) || (await partOn($, 'connector')))) return next(e)
+    if (await wantsExact($, e.agentId)) return next(e)
     const reader = isReader(e.command)
     const ran = await next(e)
     if (off || ran.deny !== undefined || ran.isError === true) return ran
@@ -2438,6 +2456,7 @@ export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     const tool = String(e.tool)
     if (!tool.startsWith('mcp__') || SKIP_SERVER.test(tool) || SKIP_TOOL.test(tool) || !(await partOn($, 'connector'))) return next(e)
+    if (await wantsExact($, typeof e.agentId === 'string' ? e.agentId : undefined)) return next(e)
     const ran = await next(e)
     if (off || ran.deny !== undefined || ran.isError) return ran
     // The tool has run: from here a failure hands back its result, never a second run (the .catch would repeat it).
