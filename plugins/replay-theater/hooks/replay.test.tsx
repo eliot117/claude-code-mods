@@ -65,7 +65,7 @@ test('the pane shows every changed line, with numbers, and opens the file', { ti
   await $.turn.complete({ answer: '' } as never)
   await clock.settle()
 
-  const props = { bodyColumns: 60, scroll: { top: 0, bodyRows: 33 } } as never
+  const props = { bodyColumns: 60, scroll: { top: 0, bodyRows: 23 } } as never
   const v = await $.ui.mount({ plugin: 'replay-theater', surface: 'desktop', component: 'Pane', requestId: 'replay-theater', props })
   expect(await v.find({ text: /rows 1-20 of 55/ }), 'a window as tall as the pane').toBeDefined()
   for (let i = 0; i < 3; i++) await v.press({ key: 'down' })

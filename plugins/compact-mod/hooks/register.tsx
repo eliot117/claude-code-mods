@@ -20,7 +20,6 @@ const askedAtom = atom({ plugin: 'compact-mod', key: 'askedAt' } as const, 0)
 
 // Module variables reset on a reload; the row itself lives in $.state.
 let off = false
-let draft = ''
 // True from the first try to the last, so a second press cannot start a second compaction.
 let busy = false
 // How long after a compaction the new conversation takes to be counted.
@@ -132,7 +131,6 @@ async function compactNow($: EngineInterface, instructions = '', tries = 0): Pro
       return
     }
     busy = false
-    draft = ''
     await update($, askedAtom, () => 0)
     const from = r && 'tokensBefore' in r && typeof r.tokensBefore === 'number' && r.tokensBefore ? r.tokensBefore : before
     const reported = r && 'tokensAfter' in r && typeof r.tokensAfter === 'number' ? r.tokensAfter : 0
@@ -228,7 +226,7 @@ export const register: Register = on => {
     const o = await read($, offerAtom)
     if (off || o.stage === 'hidden' || e.props.hasSurvey) return next(e)
     const below = await next(e)
-    const { Box, Button, Input, Text } = $.ui.resolve(e)
+    const { Box, Button, Text } = $.ui.resolve(e)
     const size = o.window ? `~${k(o.tokens)} of ${k(o.window)} (${pct(o)}%)` : o.tokens ? `~${k(o.tokens)} tokens` : 'size unknown'
     const message = {
       ask: `Context is getting full: ${size}.`,
@@ -247,29 +245,16 @@ export const register: Register = on => {
             <Text wrap="truncate-end">{message}</Text>
           </Box>
           <Box flexDirection="row" gap={1} flexShrink={0}>
-            {o.stage === 'ask' && !e.props.isWorking && <Button key="now" label="Compact now" variant="primary" onPress={() => compactNow($, draft)} />}
+            {o.stage === 'ask' && !e.props.isWorking && <Button key="now" label="Compact now" variant="primary" onPress={() => compactNow($)} />}
             {o.stage === 'ask' && <Button key="after" label="After reply" onPress={() => setOffer($, cur => ({ ...cur, stage: 'armed' }))} />}
             {o.stage === 'ask' && <Button key="notnow" label="Later" onPress={() => notNow($)} />}
-            {o.stage === 'armed' && !e.props.isWorking && <Button key="now" label="Compact now" variant="primary" onPress={() => compactNow($, draft)} />}
+            {o.stage === 'armed' && !e.props.isWorking && <Button key="now" label="Compact now" variant="primary" onPress={() => compactNow($)} />}
             {o.stage === 'armed' && <Button key="cancel" label="Cancel" onPress={() => notNow($)} />}
-            {o.stage === 'failed' && !e.props.isWorking && <Button key="retry" label="Try again" variant="primary" onPress={() => compactNow($, draft)} />}
+            {o.stage === 'failed' && !e.props.isWorking && <Button key="retry" label="Try again" variant="primary" onPress={() => compactNow($)} />}
             {o.stage === 'failed' && <Button key="dismiss" label="Dismiss" onPress={() => notNow($)} />}
             {o.stage === 'done' && <Button key="ok" label="Dismiss" onPress={() => setOffer($, () => HIDDEN)} />}
           </Box>
         </Box>
-        {/* The second line, only while asking. */}
-        {o.stage === 'ask' && !e.props.isWorking && (
-          <Input
-            key="keep"
-            placeholder="Optional: what the summary must keep, then Enter to compact"
-            value={draft}
-            submitLabel="compact"
-            onInput={value => {
-              draft = value
-            }}
-            onSubmit={value => compactNow($, value)}
-          />
-        )}
       </Box>
     )
   })

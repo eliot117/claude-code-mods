@@ -90,19 +90,6 @@ test('Compact now compacts, shows it finished and says how much it saved', async
   expect(w.toasts.join(' '), 'the saving').toContain('from 150k to 20k tokens (10% context)')
 })
 
-test('the text field becomes the compaction instructions', async ($, on) => {
-  const w = world(on)
-  await start($, w)
-  w.tokens = 150_000
-  await reply($, w)
-  const ui = await mount($)
-  await ui.input({ key: 'keep', text: 'the plan and the file list' })
-  await ui.unmount()
-  await w.clock.advance(500)
-  await w.clock.settle()
-  expect(w.compacts, 'instructions passed on').toEqual(['the plan and the file list'])
-})
-
 test('After the next reply waits, then compacts when the next reply ends', async ($, on) => {
   const w = world(on)
   await start($, w)

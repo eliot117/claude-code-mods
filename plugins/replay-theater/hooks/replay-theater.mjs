@@ -13,9 +13,9 @@ import { claudeDirOf, findPaths, mkdirs, removeFile } from "./platform";
 
 const PANE_ID = "replay-theater";
 const MAX_DIFF_LINES = 12; // the band above the prompt only; the pane shows every line
-// Rows of the pane taken by everything around the code: border, header, file
-// name, counts, the two button rows and the gaps.
-const CHROME_ROWS = 13;
+// Rows kept free around the code. The app reports fewer rows than the panel
+// really has, so this is set from what fills it on screen.
+const CHROME_ROWS = 3;
 const DEFAULT_ROOM = 40; // if the app does not say how tall the pane is
 const MAX_LCS_LINES = 400;
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
