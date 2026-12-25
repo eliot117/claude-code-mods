@@ -10,7 +10,7 @@ function world(on: Parameters<Body>[1]) {
   const w = { tokens: 50_000, window: 200_000, limit: 0, compacts: [] as Array<string | undefined>, files: {} as Record<string, string>, skip: '', toasts: [] as string[], clock }
   const key = (p: string) => p.split(String.fromCharCode(92)).join('/').replace(/^.*\/\.claude\//, '~/.claude/')
   on('session.start', async ($, e) => ({ cwd: e.cwd }) as never)
-  on('session.usage', async () => ({ value: { context: { tokens: w.tokens, window: w.window, ...(w.limit ? { breakdown: { rawMaxTokens: w.limit } } : {}) } } }) as never)
+  on('session.usage', async () => ({ value: { context: { tokens: w.tokens, window: w.window, ...(w.limit ? { breakdown: { rawMaxTokens: w.limit, totalTokens: w.tokens } } : {}) } } }) as never)
   on('session.compact', async ($, e) => {
     if (w.skip) return { skip: w.skip } as never
     w.compacts.push(e.instructions)
@@ -36,10 +36,12 @@ function world(on: Parameters<Body>[1]) {
 
 const start = async ($: $T, w: ReturnType<typeof world>) => {
   await $.session.start({ source: 'startup', cwd: '/home/u', surface: 'desktop', isInteractive: true } as never)
+  await w.clock.advance(500)
   await w.clock.settle()
 }
 const reply = async ($: $T, w: ReturnType<typeof world>) => {
   await $.turn.complete({ answer: '' } as never)
+  await w.clock.advance(500)
   await w.clock.settle()
 }
 const mount = ($: $T, surface: 'terminal' | 'desktop' = 'desktop', isWorking = false) =>
@@ -55,6 +57,7 @@ async function press($: $T, w: ReturnType<typeof world>, key: string) {
   const ui = await mount($)
   await ui.press({ key })
   await ui.unmount()
+  await w.clock.advance(500)
   await w.clock.settle()
 }
 
@@ -82,9 +85,9 @@ test('Compact now compacts, shows it finished and says how much it saved', async
   await press($, w, 'now')
   expect(w.compacts.length, 'one compaction').toBe(1)
   const done = await shown($)
-  expect(done.text, 'finished, in the row').toContain('from 150k to 20k tokens (87% smaller)')
+  expect(done.text, 'finished, in the row').toContain('from 150k to 20k tokens (10% context)')
   expect(done.keys, 'only dismiss').toEqual(['ok'])
-  expect(w.toasts.join(' '), 'the saving').toContain('from 150k to 20k tokens (87% smaller)')
+  expect(w.toasts.join(' '), 'the saving').toContain('from 150k to 20k tokens (10% context)')
 })
 
 test('the text field becomes the compaction instructions', async ($, on) => {
@@ -95,6 +98,7 @@ test('the text field becomes the compaction instructions', async ($, on) => {
   const ui = await mount($)
   await ui.input({ key: 'keep', text: 'the plan and the file list' })
   await ui.unmount()
+  await w.clock.advance(500)
   await w.clock.settle()
   expect(w.compacts, 'instructions passed on').toEqual(['the plan and the file list'])
 })
@@ -177,7 +181,7 @@ test('a compaction from elsewhere shows finished, and the line goes after the ne
   await start($, w)
   w.tokens = 150_000
   await $.session.compact({ messages: [{ role: 'user', text: 'hi', toolUses: [] }], trigger: 'manual' } as never)
-  expect((await shown($)).text, 'finished').toContain('from 150k to 20k tokens (87% smaller)')
+  expect((await shown($)).text, 'finished').toContain('from 150k to 20k tokens (10% context)')
   await reply($, w)
   expect((await shown($)).keys, 'gone').toEqual([])
 })

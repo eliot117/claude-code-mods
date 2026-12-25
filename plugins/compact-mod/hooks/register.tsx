@@ -23,8 +23,8 @@ let off = false
 let draft = ''
 // True from the first try to the last, so a second press cannot start a second compaction.
 let busy = false
-// The size before a compaction that did not report the new one; 0 when nothing is owed.
-let owed = 0
+// How long after a compaction the new conversation takes to be counted.
+const SETTLE = 500
 
 const k = (n: number) => `${Math.round(n / 1000)}k`
 const pct = (o: Offer) => (o.window ? Math.round((o.tokens / o.window) * 100) : 0)
@@ -57,16 +57,6 @@ async function measure($: EngineInterface) {
 async function check($: EngineInterface) {
   let cur = await read($, offerAtom)
   // The finished line has had its turn on screen.
-  if (cur.stage === 'done' && owed) {
-    // The first reply since: the new size is known now, so the line stays one more turn with it.
-    const now = (await measure($))?.tokens ?? 0
-    const from = owed
-    owed = 0
-    if (now && now < from) {
-      await setOffer($, o => ({ ...o, why: saved(from, now) }))
-      return
-    }
-  }
   if (cur.stage === 'done') {
     await setOffer($, () => HIDDEN)
     cur = HIDDEN
@@ -94,19 +84,37 @@ async function check($: EngineInterface) {
   await setOffer($, () => ({ stage: 'ask', ...size, why: '' }))
 }
 
-/** The finished line: both sizes and the saving, or as much of that as is known. */
-function saved(from: number, after: number) {
+/** The finished line: both sizes and the share of the window now in use. */
+function saved(from: number, after: number, window: number) {
   if (!from) return 'Session compacted.'
-  if (!after || after >= from) return `Session compacted from ${k(from)} tokens. New size after the next reply.`
-  return `Session compacted from ${k(from)} to ${k(after)} tokens (${Math.round((1 - after / from) * 100)}% smaller).`
+  if (!after) return `Session compacted from ${k(from)} tokens.`
+  const share = window ? ` (${Math.round((after / window) * 100)}% context)` : ''
+  return `Session compacted from ${k(from)} to ${k(after)} tokens${share}.`
 }
 
-/** The new size: the compaction's own count, else the engine's if it has already dropped. */
-async function sizeAfter($: EngineInterface, from: number, reported: number) {
-  const after = reported || ((await measure($).catch(() => null))?.tokens ?? 0)
-  const known = after && after < from ? after : 0
-  owed = known ? 0 : from
-  return known
+/**
+ * Writes the finished line, once: it is never changed afterwards. The size is counted as
+ * /context counts it, else the compaction's own figure; a count that has not dropped is stale.
+ */
+async function finish($: EngineInterface, from: number, reported: number) {
+  let after = reported
+  let window = 0
+  try {
+    const { context } = await $.session.usage({ breakdown: 'summary' })
+    window = context.breakdown?.rawMaxTokens || context.window
+    const counted = context.breakdown?.totalTokens ?? 0
+    if (counted && counted < from) after = counted
+  } catch {
+    // The compaction's own figure will do.
+  }
+  const why = saved(from, after < from ? after : 0, window)
+  await setOffer($, o => ({ ...o, stage: 'done', why }))
+  await log($, `compacted: ${why}`)
+  try {
+    $.ui.toast(why)
+  } catch {
+    // The toast is only a note.
+  }
 }
 
 /** Runs /compact now. The engine refuses while a turn runs, so a refusal is tried again shortly. */
@@ -127,14 +135,8 @@ async function compactNow($: EngineInterface, instructions = '', tries = 0): Pro
     draft = ''
     await update($, askedAtom, () => 0)
     const from = r && 'tokensBefore' in r && typeof r.tokensBefore === 'number' && r.tokensBefore ? r.tokensBefore : before
-    const after = await sizeAfter($, from, r && 'tokensAfter' in r && typeof r.tokensAfter === 'number' ? r.tokensAfter : 0)
-    await setOffer($, o => ({ ...o, stage: 'done', why: saved(from, after) }))
-    await log($, `compacted ${k(from)} -> ${after ? k(after) : '?'}`)
-    try {
-      $.ui.toast(saved(from, after))
-    } catch {
-      // The toast is only a note.
-    }
+    const reported = r && 'tokensAfter' in r && typeof r.tokensAfter === 'number' ? r.tokensAfter : 0
+    $.clock.after(SETTLE, () => void finish($, from, reported))
   } catch (err) {
     const why = String(err instanceof Error ? err.message : err)
     // Most likely still inside a turn: wait and try again, a few times at most.
@@ -204,8 +206,9 @@ export const register: Register = on => {
     if (!skip) await update($, askedAtom, () => 0)
     if (!ours && !off) {
       const from = 'tokensBefore' in result && typeof result.tokensBefore === 'number' && result.tokensBefore ? result.tokensBefore : before
-      const after = skip ? 0 : await sizeAfter($, from, 'tokensAfter' in result && typeof result.tokensAfter === 'number' ? result.tokensAfter : 0)
-      await setOffer($, o => ({ ...o, stage: skip ? 'failed' : 'done', why: skip || saved(from, after) }))
+      const reported = 'tokensAfter' in result && typeof result.tokensAfter === 'number' ? result.tokensAfter : 0
+      if (skip) await setOffer($, o => ({ ...o, stage: 'failed', why: skip }))
+      else $.clock.after(SETTLE, () => void finish($, from, reported))
     }
     return result
   })
