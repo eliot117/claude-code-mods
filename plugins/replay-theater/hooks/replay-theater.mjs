@@ -15,7 +15,7 @@ const PANE_ID = "replay-theater";
 const MAX_DIFF_LINES = 12; // the band above the prompt only; the pane shows every line
 // Rows kept free around the code. The app reports fewer rows than the panel
 // really has, so this is set from what fills it on screen.
-const CHROME_ROWS = 3;
+const CHROME_ROWS = 5;
 const DEFAULT_ROOM = 40; // if the app does not say how tall the pane is
 const MAX_LCS_LINES = 400;
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
@@ -217,16 +217,28 @@ async function openReplay($) {
   return true;
 }
 
-// The lines from `top` that fit in `room` rows, counting wrapped ones.
-function windowOf(lines, top, room, width) {
-  const tall = (l) => Math.max(1, Math.ceil((l.t.length + 8) / width));
-  // The furthest down the window goes: the last lines, filling it.
-  let last = lines.length, used = 0;
-  while (last > 0 && used + tall(lines[last - 1]) <= room) used += tall(lines[--last]);
-  const from = Math.max(0, Math.min(top, last, lines.length - 1));
-  let to = from, rows = 0;
-  while (to < lines.length && (to === from || rows + tall(lines[to]) <= room)) rows += tall(lines[to++]);
-  return { from, to };
+// Cuts each diff line into rows of at most `width` characters, so one row on
+// screen is one row here and the box keeps its height at any panel width.
+function rowsOf(lines, gutter, width) {
+  return lines.flatMap((l) => {
+    const text = l.t.replace(/\t/g, "  ");
+    const mark = l.op === "~" ? " " : l.op;
+    const size = Math.max(20, width - gutter - 3);
+    const parts = [];
+    let at = 0;
+    while (text.length - at > size) {
+      // Break at the last space that fits, else mid-word.
+      const space = text.lastIndexOf(" ", at + size);
+      const end = space > at + size / 2 ? space + 1 : at + size;
+      parts.push(text.slice(at, end));
+      at = end;
+    }
+    parts.push(text.slice(at));
+    return parts.map((part, k) => ({
+      op: l.op,
+      t: k === 0 ? `${String(l.n || "").padStart(gutter)} ${mark} ${part}` : `${" ".repeat(gutter + 3)}${part}`,
+    }));
+  });
 }
 
 // Opens the changed file in the app's Files pane, at its first changed line.
@@ -266,23 +278,25 @@ function replayView($, e, inBand) {
     if (!total) return Text({ dimColor: true, children: "No edits to replay." });
     const k = Math.max(0, Math.min(state.index, total - 1));
     const step = state.replay[k];
-    const width = Math.max(40, (e.bodyColumns || 100) - 4);
+    const width = Math.max(40, (e.props?.bodyColumns || e.bodyColumns || 100) - 8);
     const { add, del } = countChanges(step.diff);
     const maxDiff = Math.max(3, Math.min(MAX_DIFF_LINES, (e.maxRows || 20) - 7));
-    // The pane holds as much code as it is tall; a short change makes a short box.
+    // The pane holds as many rows as it is tall; a short change makes a short box.
     const room = Math.max(5, (e.props?.scroll?.bodyRows || DEFAULT_ROOM) - CHROME_ROWS);
-    const { from, to } = inBand ? { from: 0, to: maxDiff } : windowOf(step.diff, state.top, room, width);
-    const shown = step.diff.slice(from, to);
-    const scrolls = !inBand && (from > 0 || to < step.diff.length);
     const gutter = String(Math.max(1, ...step.diff.map((l) => l.n || 0))).length;
+    // The band cuts long lines; the pane splits them so all of the code can be read.
+    const all = inBand
+      ? step.diff.slice(0, maxDiff).map((l) => ({ op: l.op, t: `${String(l.n || "").padStart(gutter)} ${l.op === "~" ? " " : l.op} ${l.t}`.slice(0, width) }))
+      : rowsOf(step.diff, gutter, width);
+    const from = inBand ? 0 : Math.max(0, Math.min(state.top, all.length - room));
+    const to = inBand ? all.length : Math.min(all.length, from + room);
+    const shown = all.slice(from, to);
+    const scrolls = !inBand && all.length > room;
 
     const diffRows = shown.map((l, n) => {
       const color = l.op === "+" ? "green" : l.op === "-" ? "red" : undefined;
-      const no = String(l.n || "").padStart(gutter);
-      const line = `${no} ${l.op === "~" ? " " : l.op} ${l.t.replace(/\t/g, "  ")}`;
-      // The pane wraps long lines so all of the code can be read; the band cuts them.
       return Text({ key: `d${n}`, color, dimColor: l.op === " " || l.op === "~",
-        wrap: inBand ? "truncate-end" : "wrap", children: inBand ? line.slice(0, width) : line });
+        wrap: inBand ? "truncate-end" : "wrap", children: l.t || " " });
     });
     if (inBand && step.diff.length > maxDiff) diffRows.push(Text({ key: "more", dimColor: true, children: `  … ${step.diff.length - maxDiff} more lines` }));
     if (!shown.length) diffRows.push(Text({ key: "empty", dimColor: true, children: "  (no line changes)" }));
@@ -318,7 +332,7 @@ function replayView($, e, inBand) {
         ...(scrolls ? [Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
           Button({ key: "up", label: "▲ Up", hotkey: "k", onPress: () => scroll(-1) }),
           Button({ key: "down", label: "▼ Down", hotkey: "j", onPress: () => scroll(1) }),
-          Text({ dimColor: true, children: `rows ${from + 1}-${to} of ${step.diff.length}` }),
+          Text({ dimColor: true, children: `rows ${from + 1}-${to} of ${all.length}` }),
         ] })] : []),
         // The buttons close the box. In the pane Escape closes it; the band
         // has no such key, so only the band keeps a Close button.
