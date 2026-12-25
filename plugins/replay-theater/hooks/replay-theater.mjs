@@ -312,7 +312,7 @@ export function register(on, options) {
     // every chat, like the other mods' Hide: /replay or /mods brings it back.
     const hide = async () => { await setHidden($, true); $.ui.invalidate("ui.render"); };
     const band = Box({
-      key: "replay-band", flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 2, paddingX: 1,
+      key: "replay-band", flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 2, paddingLeft: 1,
       children: [
         Box({ flexDirection: "row", gap: 2, children: [
           Text({ color: "magenta", bold: true, children: hintText() }),
