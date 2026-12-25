@@ -220,7 +220,9 @@ async function openReplay($) {
 // Cuts each diff line into rows of at most `width` characters, so one row on
 // screen is one row here and the box keeps its height at any panel width.
 function rowsOf(lines, gutter, width) {
+  let line = 0; // which diff line a row belongs to; a gap is not one
   return lines.flatMap((l) => {
+    const at_ = l.op === "~" ? line : ++line;
     const text = l.t.replace(/\t/g, "  ");
     const mark = l.op === "~" ? " " : l.op;
     const size = Math.max(20, width - gutter - 3);
@@ -236,6 +238,7 @@ function rowsOf(lines, gutter, width) {
     parts.push(text.slice(at));
     return parts.map((part, k) => ({
       op: l.op,
+      line: at_,
       t: k === 0 ? `${String(l.n || "").padStart(gutter)} ${mark} ${part}` : `${" ".repeat(gutter + 3)}${part}`,
     }));
   });
@@ -337,7 +340,7 @@ function replayView($, e, inBand) {
         ...(scrolls ? [Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
           even(Button({ key: "up", label: pad("▲ Up"), hotkey: "k", onPress: () => scroll(-1) })),
           even(Button({ key: "down", label: pad("▼ Down"), hotkey: "j", onPress: () => scroll(1) })),
-          Text({ dimColor: true, children: `rows ${from + 1}-${to} of ${all.length}` }),
+          Text({ dimColor: true, children: `lines ${shown[0]?.line || 1}-${shown[shown.length - 1]?.line} of ${step.diff.filter((l) => l.op !== "~").length}` }),
         ] })] : []),
         // The buttons close the box. In the pane Escape closes it; the band
         // has no such key, so only the band keeps a Close button.

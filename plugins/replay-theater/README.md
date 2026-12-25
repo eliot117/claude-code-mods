@@ -144,3 +144,4 @@ Shared as-is as part of claude-code-playground. Not an official Anthropic produc
 - 0.4.0: the box is at most as tall as the side panel; long changes move with Up (`k`) and Down (`j`). The Replay row above the prompt stays after the pane is closed.
 - 0.4.2: long lines are split into rows, so the box keeps one height when the panel is resized.
 - 0.4.4: Up, Down, Prev and Next are the same size and line up.
+- 0.4.5: the counter counts code lines, not screen rows.
