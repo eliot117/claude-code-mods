@@ -165,9 +165,10 @@ export const register: Register = on => {
     if (e.agentId !== undefined || e.trigger === 'precompute') return next(e)
     // Our own run draws its own states; one from anywhere else is shown here.
     const ours = busy
-    if (!ours && !off) await setOffer($, o => ({ ...o, stage: 'compacting', why: '' }))
-    // Read now, in case the result carries no count of its own.
-    const before = ours ? 0 : ((await measure($).catch(() => null))?.tokens ?? 0)
+    // Read now, for the line shown meanwhile and in case the result carries no count of its own.
+    const size = ours ? null : await measure($).catch(() => null)
+    const before = size?.tokens ?? 0
+    if (!ours && !off) await setOffer($, o => ({ ...o, ...size, stage: 'compacting', why: '' }))
     let result: Awaited<ReturnType<typeof next>>
     try {
       result = await next(e)
@@ -206,7 +207,7 @@ export const register: Register = on => {
     const message = {
       ask: `Context is getting full: ${size}.`,
       armed: 'Will compact after the next reply.',
-      compacting: `Compacting ${size}…`,
+      compacting: `Session context is nearly full${o.tokens ? ` at ${k(o.tokens)} tokens${o.window ? ` (${pct(o)}%)` : ''}` : ''}. Compacting in process...`,
       done: o.why,
       failed: `Could not compact: ${o.why || 'unknown reason'}.`,
     }[o.stage]
