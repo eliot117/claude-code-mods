@@ -141,3 +141,4 @@ Shared as-is as part of claude-code-playground. Not an official Anthropic produc
 - The pane shows every changed line, wrapped, with line numbers, and is as tall as the change. A very large diff is split into parts.
 - **Open file** (`o`) opens the file in the app's Files pane at the first changed line. A file outside the session's folders is shown in Explorer.
 - 0.3.1: the buttons are the last row of the box, and the pane has no Close button (Escape closes it).
+- 0.4.0: the box is at most as tall as the side panel; long changes move with Up (`k`) and Down (`j`). The Replay row above the prompt stays after the pane is closed.

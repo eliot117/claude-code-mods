@@ -13,15 +13,16 @@ import { claudeDirOf, findPaths, mkdirs, removeFile } from "./platform";
 
 const PANE_ID = "replay-theater";
 const MAX_DIFF_LINES = 12; // the band above the prompt only; the pane shows every line
-// One drawing holds 100,000 characters in all, so a huge diff is paged.
-const PAGE_CHARS = 60000;
-const PAGE_LINES = 600;
+// Rows of the pane taken by everything around the code: border, header, file
+// name, counts, the two button rows and the gaps.
+const CHROME_ROWS = 13;
+const DEFAULT_ROOM = 40; // if the app does not say how tall the pane is
 const MAX_LCS_LINES = 400;
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
 
 // Module state. `pending` fills during a turn; `replay` is the last finished
 // turn's steps, the ones the pane shows.
-const state = { pending: [], replay: [], index: 0, page: 0, isOpen: false, inBand: false, turns: 0 };
+const state = { pending: [], replay: [], index: 0, top: 0, opening: false, isOpen: false, inBand: false, turns: 0 };
 
 // The /mods switchboard turns this mod off in every chat with switches.json.
 // "replay-theater:hidden": true in the same file hides the hint band and closes the pane.
@@ -200,31 +201,32 @@ function hintText() {
 async function openReplay($) {
   if (!state.replay.length) return false;
   state.index = 0;
-  state.page = 0;
+  state.top = 0;
   state.isOpen = true;
+  state.opening = true;
   // The pane only takes the keyboard while nothing else holds it. Hide the
   // band first (it held the keys if its button was pressed), then open.
   $.ui.invalidate("ui.render");
   await $.clock.sleep(200);
-  // As tall as the longest change, so a short one gets a short pane.
-  const rows = Math.min(Math.max(...state.replay.map((s) => s.diff.length)) + 9, 200);
+  const rows = DEFAULT_ROOM;
   const placed = await $.ui.open({ id: PANE_ID, title: "Replay Theater", focus: true, closeOnEscape: true, rows, columns: 58 });
   // No room for a pane (a narrow terminal): draw the replay in the band.
   state.inBand = placed?.isPlaced === false;
+  state.opening = false;
   $.ui.invalidate("ui.render");
   return true;
 }
 
-function paginate(rows) {
-  const pages = [[]];
-  let chars = 0;
-  for (const r of rows) {
-    const last = pages[pages.length - 1];
-    if (last.length && (last.length >= PAGE_LINES || chars + r.t.length > PAGE_CHARS)) { pages.push([r]); chars = 0; }
-    else last.push(r);
-    chars += r.t.length + 12;
-  }
-  return pages;
+// The lines from `top` that fit in `room` rows, counting wrapped ones.
+function windowOf(lines, top, room, width) {
+  const tall = (l) => Math.max(1, Math.ceil((l.t.length + 8) / width));
+  // The furthest down the window goes: the last lines, filling it.
+  let last = lines.length, used = 0;
+  while (last > 0 && used + tall(lines[last - 1]) <= room) used += tall(lines[--last]);
+  const from = Math.max(0, Math.min(top, last, lines.length - 1));
+  let to = from, rows = 0;
+  while (to < lines.length && (to === from || rows + tall(lines[to]) <= room)) rows += tall(lines[to++]);
+  return { from, to };
 }
 
 // Opens the changed file in the app's Files pane, at its first changed line.
@@ -266,10 +268,12 @@ function replayView($, e, inBand) {
     const step = state.replay[k];
     const width = Math.max(40, (e.bodyColumns || 100) - 4);
     const { add, del } = countChanges(step.diff);
-    const maxDiff = inBand ? Math.max(3, Math.min(MAX_DIFF_LINES, (e.maxRows || 20) - 7)) : PAGE_LINES;
-    const pages = inBand ? [step.diff.slice(0, maxDiff)] : paginate(step.diff);
-    const page = Math.max(0, Math.min(state.page, pages.length - 1));
-    const shown = pages[page];
+    const maxDiff = Math.max(3, Math.min(MAX_DIFF_LINES, (e.maxRows || 20) - 7));
+    // The pane holds as much code as it is tall; a short change makes a short box.
+    const room = Math.max(5, (e.props?.scroll?.bodyRows || DEFAULT_ROOM) - CHROME_ROWS);
+    const { from, to } = inBand ? { from: 0, to: maxDiff } : windowOf(step.diff, state.top, room, width);
+    const shown = step.diff.slice(from, to);
+    const scrolls = !inBand && (from > 0 || to < step.diff.length);
     const gutter = String(Math.max(1, ...step.diff.map((l) => l.n || 0))).length;
 
     const diffRows = shown.map((l, n) => {
@@ -287,8 +291,8 @@ function replayView($, e, inBand) {
     const strip = state.replay.map((s, n) =>
       Text({ key: `s${n}`, inverse: n === k, color: n === k ? "cyan" : undefined, dimColor: n !== k, children: ` ${n + 1} ` }));
 
-    const go = (to) => { state.index = Math.max(0, Math.min(to, total - 1)); state.page = 0; $.ui.invalidate("ui.render"); };
-    const turnPage = (to) => { state.page = to; $.ui.invalidate("ui.render"); };
+    const go = (to) => { state.index = Math.max(0, Math.min(to, total - 1)); state.top = 0; $.ui.invalidate("ui.render"); };
+    const scroll = (by) => { state.top = Math.max(0, from + by * Math.max(1, to - from - 2)); $.ui.invalidate("ui.render"); };
     const close = () => {
       state.isOpen = false;
       if (!state.inBand) $.ui.close({ id: PANE_ID });
@@ -311,10 +315,10 @@ function replayView($, e, inBand) {
           Text({ color: "red", children: `-${del}` }),
         ] }),
         Box({ flexDirection: "column", marginTop: 1, mono: true, children: diffRows }),
-        ...(pages.length > 1 ? [Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
-          Text({ dimColor: true, children: `part ${page + 1} of ${pages.length}` }),
-          Button({ key: "page-up", label: "▲ Earlier lines", onPress: () => turnPage(Math.max(0, page - 1)) }),
-          Button({ key: "page-down", label: "▼ Later lines", onPress: () => turnPage(Math.min(pages.length - 1, page + 1)) }),
+        ...(scrolls ? [Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
+          Button({ key: "up", label: "▲ Up", hotkey: "k", onPress: () => scroll(-1) }),
+          Button({ key: "down", label: "▼ Down", hotkey: "j", onPress: () => scroll(1) }),
+          Text({ dimColor: true, children: `rows ${from + 1}-${to} of ${step.diff.length}` }),
         ] })] : []),
         // The buttons close the box. In the pane Escape closes it; the band
         // has no such key, so only the band keeps a Close button.
@@ -383,7 +387,7 @@ export function register(on, options) {
   on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
     if (sw.off || sw.hidden) return next(e);
     if (state.isOpen && state.inBand) return replayView($, e, true);
-    if (!state.replay.length || state.isOpen) return next(e);
+    if (!state.replay.length || state.opening) return next(e);
     const rest = await next(e);
     const { Box, Text, Button } = $.ui.resolve(e);
     // The hint and its button on the left, Hide at the far right. Hide holds in

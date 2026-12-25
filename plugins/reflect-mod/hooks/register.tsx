@@ -38,8 +38,6 @@ const SECRET = [
 // The module's own: a reload drops them; the store keeps the learnings themselves.
 let model = 'haiku'
 let isDraining = false
-// Cards put away with Hide, until the person's next message. They stay waiting.
-const putAway = new Set<string>()
 /** Saves to CLAUDE.md files run one after another inside this session. */
 let writing: Promise<unknown> = Promise.resolve()
 /** `force` skips the paused switch: /reflect-mod turns reflect on and checks that one message. */
@@ -431,10 +429,6 @@ export const register: Register = (on, options) => {
   // Only cheap checks here: the prompt goes on at once, the work runs on a timer.
   on('prompt.submit', ($, e, next) => {
     const text = e.text.trim()
-    if (putAway.size && HUMAN.has(e.origin.kind)) {
-      putAway.clear()
-      $.ui.invalidate('ui.render')
-    }
     const hook = HOOK.exec(text)
     if (hook !== null) {
       $.clock.after(0, () => void forceCheck($, hook[1]?.trim() ?? '').catch(() => undefined))
@@ -494,7 +488,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const list = (await read($, pending)).filter(l => !putAway.has(l.id))
+    const list = (await read($, pending))
     if (list.length === 0) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
     const below = await next(e)
@@ -520,14 +514,6 @@ export const register: Register = (on, options) => {
               />
               <Button key={`edit:${l.id}`} label="Edit" onPress={() => edit($, l)} />
               <Button key={`skip:${l.id}`} label="Skip" onPress={() => skip($, l)} />
-              <Button
-                key={`hide:${l.id}`}
-                label="Hide"
-                onPress={() => {
-                  putAway.add(l.id)
-                  $.ui.invalidate('ui.render')
-                }}
-              />
             </Box>
           </Box>
         ))}
