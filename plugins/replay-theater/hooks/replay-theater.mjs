@@ -314,6 +314,11 @@ function replayView($, e, inBand) {
       $.ui.invalidate("ui.render");
     };
 
+    // Up, Down, Prev and Next are one size and stand in two columns. A Button
+    // takes no width, so each sits in a box of one width and its label is padded.
+    const even = (button) => Box({ flexDirection: "column", width: 14, children: [button] });
+    const pad = (label) => label + "\u2007".repeat(Math.max(0, 6 - label.length));
+
     return Box({
       flexDirection: "column", borderStyle: "round", borderColor: "magenta", paddingX: 1,
       children: [
@@ -330,15 +335,15 @@ function replayView($, e, inBand) {
         ] }),
         Box({ flexDirection: "column", marginTop: 1, mono: true, children: diffRows }),
         ...(scrolls ? [Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
-          Button({ key: "up", label: "▲ Up", hotkey: "k", onPress: () => scroll(-1) }),
-          Button({ key: "down", label: "▼ Down", hotkey: "j", onPress: () => scroll(1) }),
+          even(Button({ key: "up", label: pad("▲ Up"), hotkey: "k", onPress: () => scroll(-1) })),
+          even(Button({ key: "down", label: pad("▼ Down"), hotkey: "j", onPress: () => scroll(1) })),
           Text({ dimColor: true, children: `rows ${from + 1}-${to} of ${all.length}` }),
         ] })] : []),
         // The buttons close the box. In the pane Escape closes it; the band
         // has no such key, so only the band keeps a Close button.
         Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
-          Button({ key: "prev", label: "◀ Prev", hotkey: "p", onPress: () => go(k - 1) }),
-          Button({ key: "next", label: "Next ▶", hotkey: "n", autoFocus: true, onPress: () => go(k + 1) }),
+          even(Button({ key: "prev", label: pad("◀ Prev"), hotkey: "p", onPress: () => go(k - 1) })),
+          even(Button({ key: "next", label: pad("Next ▶"), hotkey: "n", autoFocus: true, onPress: () => go(k + 1) })),
           Button({ key: "open-file", label: "Open file", hotkey: "o", onPress: () => openFile($, step) }),
           ...(inBand ? [Button({ key: "close", label: "Close", hotkey: "c", onPress: close })] : []),
         ] }),
