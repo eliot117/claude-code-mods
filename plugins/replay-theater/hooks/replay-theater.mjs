@@ -198,6 +198,36 @@ function hintText() {
   return `▶ Replay: ${n} edit${n === 1 ? "" : "s"} (press r)`;
 }
 
+// The app has no call that pulls the Plugin tab forward, but it shows once the
+// tabs in front of it are closed. They come back when reopened; shells and
+// pages keep running. In the app's layout the Plugin tab is the pane "other".
+const CLOSABLE = new Set(["diff", "file", "terminal", "tasks", "plan", "artifact", "preview"]);
+
+function tabsOf(ran) {
+  let value = ran.text ?? ran.result;
+  if (Array.isArray(value)) value = value[0]?.text;
+  if (typeof value === "string") value = JSON.parse(value);
+  return (value?.tabs || []).filter((t) => !t.place); // not the floating windows
+}
+
+async function raisePluginTab($) {
+  const closed = [];
+  try {
+    while (closed.length < CLOSABLE.size) {
+      const ran = await $.tool.call({ tool: "mcp__ccd_view__get_layout" });
+      if (ran.deny !== undefined || ran.isError) break;
+      const tabs = tabsOf(ran);
+      if (tabs.some((t) => t.pane === "other" && t.shown)) break;
+      const front = tabs.find((t) => t.shown && CLOSABLE.has(t.pane) && !closed.includes(t.pane));
+      if (!front) break;
+      const shut = await $.tool.call({ tool: "mcp__ccd_view__close_pane", pane: front.pane });
+      if (shut.deny !== undefined || shut.isError) break;
+      closed.push(front.pane);
+    }
+  } catch { /* no such tools here: the pane is open, only not in front */ }
+  if (closed.length) $.ui.toast(`Replay Theater: closed ${closed.join(", ")} to show the replay.`);
+}
+
 async function openReplay($) {
   if (!state.replay.length) return false;
   state.index = 0;
@@ -214,6 +244,7 @@ async function openReplay($) {
   state.inBand = placed?.isPlaced === false;
   state.opening = false;
   $.ui.invalidate("ui.render");
+  if (!state.inBand) await raisePluginTab($);
   return true;
 }
 

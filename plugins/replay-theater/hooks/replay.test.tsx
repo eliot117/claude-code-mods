@@ -77,3 +77,41 @@ test('the pane shows every changed line, with numbers, and opens the file', { ti
   expect(opened?.path).toBe('/home/u/p/a.py')
   expect(opened?.line).toBe(1)
 })
+
+test('the Replay button closes the tabs in front of the Plugin tab', { timeoutMs: 30000 }, async ($, on) => {
+  const shut: unknown[] = []
+  mock.env(on, { HOME: '/home/u' })
+  const clock = mock.clock(on, { now: 1_000_000 })
+  on('session.start', async ($, e) => ({ cwd: e.cwd }) as never)
+  on('session.id', async () => ({ value: 'sid' }) as never)
+  on('command.register', async () => ({ value: undefined }) as never)
+  on('fs.exists', async () => ({ value: false }) as never)
+  on('fs.read', async () => ({ value: '' }) as never)
+  on('ui.open', async () => ({ value: { isPlaced: true } }) as never)
+  on('tool.call', async ($, e) => {
+    const call = e as unknown as { tool: string; pane?: string }
+    if (call.tool === 'mcp__ccd_view__close_pane') shut.push(call.pane)
+    if (call.tool !== 'mcp__ccd_view__get_layout') return { result: {}, text: 'ok' } as never
+    // A file tab is in front until it is closed; then the Plugin tab shows.
+    const tabs = shut.length ? [{ pane: 'other', shown: true }] : [{ pane: 'other', shown: false }, { pane: 'file', shown: true }]
+    return { result: {}, text: JSON.stringify({ tabs }) } as never
+  })
+  on('turn.complete', async () => ({ text: '' }) as never)
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>REST</Text>
+  })
+
+  await $.session.start({ source: 'startup', cwd: '/home/u/p', surface: 'desktop', isInteractive: true } as never)
+  await $.tool.call({ tool: 'Edit', file_path: '/home/u/p/a.ts', old_string: 'a', new_string: 'b' } as never)
+  await $.turn.complete({ answer: '' } as never)
+  await clock.settle()
+
+  const props = { isWorking: false, hasSurvey: false, maxRows: 10, bodyColumns: 120 } as never
+  const v = await $.ui.mount({ plugin: 'replay-theater', surface: 'desktop', component: 'AbovePrompt', props })
+  const pressed = v.press({ key: 'open-replay' })
+  await clock.advance(500)
+  await pressed
+  await clock.settle()
+  expect(shut, 'only the tab in front was closed').toEqual(['file'])
+})

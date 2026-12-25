@@ -145,3 +145,4 @@ Shared as-is as part of claude-code-playground. Not an official Anthropic produc
 - 0.4.2: long lines are split into rows, so the box keeps one height when the panel is resized.
 - 0.4.4: Up, Down, Prev and Next are the same size and line up.
 - 0.4.5: the counter counts code lines, not screen rows.
+- 0.4.6: opening a replay brings the Plugin tab forward, by closing the side-panel tabs in front of it. They come back when reopened.
