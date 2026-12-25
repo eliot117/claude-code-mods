@@ -15,7 +15,7 @@ const PANE_ID = "replay-theater";
 const MAX_DIFF_LINES = 12; // the band above the prompt only; the pane shows every line
 // Rows kept free around the code. The app reports fewer rows than the panel
 // really has, so this is set from what fills it on screen.
-const CHROME_ROWS = 5;
+const CHROME_ROWS = 4;
 const DEFAULT_ROOM = 40; // if the app does not say how tall the pane is
 const MAX_LCS_LINES = 400;
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
@@ -278,7 +278,7 @@ function replayView($, e, inBand) {
     if (!total) return Text({ dimColor: true, children: "No edits to replay." });
     const k = Math.max(0, Math.min(state.index, total - 1));
     const step = state.replay[k];
-    const width = Math.max(40, (e.props?.bodyColumns || e.bodyColumns || 100) - 8);
+    const width = Math.max(40, (e.props?.bodyColumns || e.bodyColumns || 100) - 2);
     const { add, del } = countChanges(step.diff);
     const maxDiff = Math.max(3, Math.min(MAX_DIFF_LINES, (e.maxRows || 20) - 7));
     // The pane holds as many rows as it is tall; a short change makes a short box.
