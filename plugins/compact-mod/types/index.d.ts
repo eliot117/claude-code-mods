@@ -1,5 +1,5 @@
 /** What the row above the prompt shows. */
-export type Stage = 'hidden' | 'ask' | 'armed' | 'compacting' | 'failed'
+export type Stage = 'hidden' | 'ask' | 'armed' | 'compacting' | 'done' | 'failed'
 
 export type Offer = {
   stage: Stage
@@ -7,7 +7,7 @@ export type Offer = {
   tokens: number
   /** The model's context window. */
   window: number
-  /** Why the last try failed; '' otherwise. */
+  /** Why the last try failed, or what a finished one saved; '' otherwise. */
   why: string
 }
 
@@ -15,7 +15,7 @@ declare module 'claude-code' {
   interface PluginState {
     'compact-mod': {
       offer: Offer
-      /** Tokens when the person last answered Not now; 0 when never, or after a compaction. */
+      /** Tokens when the person last pressed Later; 0 when never, or after a compaction. */
       askedAt: number
     }
   }

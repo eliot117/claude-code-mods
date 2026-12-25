@@ -4,14 +4,14 @@ import type { Offer } from '../types'
 import { claudeDirOf, findPaths } from './platform'
 
 // Compact Mod: when the context passes 60% of the window, a row above the prompt offers
-// /compact (Compact now, After the next reply, Not now). It replaces the question pop-up the
-// prompt hook used to ask. Not now waits until the context grows another 40k tokens.
+// /compact (Compact now, After reply, Later). It replaces the question pop-up the
+// prompt hook used to ask. Later waits until the context grows another 40k tokens.
 
 const NAME = 'compact-mod'
 const CMD = 'compact-mod'
 /** Share of the window at which the row appears. */
 const ASK_SHARE = 0.6
-/** After Not now, ask again only once the context has grown this much more. */
+/** After Later, ask again only once the context has grown this much more. */
 const ASK_AGAIN = 40_000
 
 const HIDDEN: Offer = { stage: 'hidden', tokens: 0, window: 0, why: '' }
@@ -50,7 +50,12 @@ async function measure($: EngineInterface) {
 
 /** After a reply: show the row, run an armed compaction, or clear a row that no longer applies. */
 async function check($: EngineInterface) {
-  const cur = await read($, offerAtom)
+  let cur = await read($, offerAtom)
+  // The finished line has had its turn on screen.
+  if (cur.stage === 'done') {
+    await setOffer($, () => HIDDEN)
+    cur = HIDDEN
+  }
   if (cur.stage === 'armed') {
     // Never awaited here: a compaction takes long enough to hold the reply open.
     $.clock.after(0, () => void compactNow($))
@@ -74,6 +79,13 @@ async function check($: EngineInterface) {
   await setOffer($, () => ({ stage: 'ask', ...size, why: '' }))
 }
 
+/** The finished line: both sizes and the saving, or as much of that as is known. */
+function saved(from: number, after: number) {
+  if (!from) return 'Session compacted.'
+  if (!after || after >= from) return `Session compacted from ${k(from)} tokens.`
+  return `Session compacted from ${k(from)} to ${k(after)} tokens (${Math.round((1 - after / from) * 100)}% smaller).`
+}
+
 /** Runs /compact now. The engine refuses while a turn runs, so a refusal is tried again shortly. */
 async function compactNow($: EngineInterface, instructions = '', tries = 0): Promise<void> {
   if (tries === 0 && busy) return
@@ -91,12 +103,12 @@ async function compactNow($: EngineInterface, instructions = '', tries = 0): Pro
     busy = false
     draft = ''
     await update($, askedAtom, () => 0)
-    await setOffer($, () => HIDDEN)
     const after = r && 'tokensAfter' in r && typeof r.tokensAfter === 'number' ? r.tokensAfter : 0
-    const from = r && 'tokensBefore' in r && typeof r.tokensBefore === 'number' ? r.tokensBefore : before
+    const from = r && 'tokensBefore' in r && typeof r.tokensBefore === 'number' && r.tokensBefore ? r.tokensBefore : before
+    await setOffer($, o => ({ ...o, stage: 'done', why: saved(from, after) }))
     await log($, `compacted ${k(from)} -> ${after ? k(after) : '?'}`)
     try {
-      $.ui.toast(after ? `Compacted: ${k(from)} → ${k(after)} tokens.` : 'Compacted.')
+      $.ui.toast(saved(from, after))
     } catch {
       // The toast is only a note.
     }
@@ -150,11 +162,26 @@ export const register: Register = on => {
 
   // A compaction from anywhere (typed /compact, the engine's own, another mod) ends the offer.
   on('session.compact', async ($, e, next) => {
-    const result = await next(e)
-    if (e.agentId === undefined && e.trigger !== 'precompute' && !('skip' in result && result.skip)) {
-      await update($, askedAtom, () => 0)
-      const cur = await read($, offerAtom)
-      if (cur.stage !== 'compacting') await setOffer($, () => HIDDEN)
+    if (e.agentId !== undefined || e.trigger === 'precompute') return next(e)
+    // Our own run draws its own states; one from anywhere else is shown here.
+    const ours = busy
+    if (!ours && !off) await setOffer($, o => ({ ...o, stage: 'compacting', why: '' }))
+    // Read now, in case the result carries no count of its own.
+    const before = ours ? 0 : ((await measure($).catch(() => null))?.tokens ?? 0)
+    let result: Awaited<ReturnType<typeof next>>
+    try {
+      result = await next(e)
+    } catch (err) {
+      const why = String(err instanceof Error ? err.message : err).slice(0, 140)
+      if (!ours && !off) await setOffer($, o => ({ ...o, stage: 'failed', why }))
+      throw err
+    }
+    const skip = 'skip' in result && result.skip ? String(result.skip) : ''
+    if (!skip) await update($, askedAtom, () => 0)
+    if (!ours && !off) {
+      const from = 'tokensBefore' in result && typeof result.tokensBefore === 'number' && result.tokensBefore ? result.tokensBefore : before
+      const after = 'tokensAfter' in result && typeof result.tokensAfter === 'number' ? result.tokensAfter : 0
+      await setOffer($, o => ({ ...o, stage: skip ? 'failed' : 'done', why: skip || saved(from, after) }))
     }
     return result
   })
@@ -173,28 +200,41 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const o = await read($, offerAtom)
     if (off || o.stage === 'hidden' || e.props.hasSurvey) return next(e)
-    // Hidden while Claude works, except to say a compaction is waiting or running.
-    if (e.props.isWorking && o.stage !== 'armed' && o.stage !== 'compacting') return next(e)
     const below = await next(e)
     const { Box, Button, Input, Text } = $.ui.resolve(e)
     const size = o.window ? `~${k(o.tokens)} of ${k(o.window)} (${pct(o)}%)` : o.tokens ? `~${k(o.tokens)} tokens` : 'size unknown'
     const message = {
-      ask: `Context is getting full: ${size}. Compact it now?`,
+      ask: `Context is getting full: ${size}.`,
       armed: 'Will compact after the next reply.',
       compacting: `Compacting ${size}…`,
+      done: o.why,
       failed: `Could not compact: ${o.why || 'unknown reason'}.`,
     }[o.stage]
     return (
       <Box flexDirection="column">
         {below}
-        <Box flexDirection="row" gap={1}>
-          <Text color="#d97757">{o.stage === 'compacting' ? '◌' : '✳'}</Text>
-          <Text>{message}</Text>
+        {/* One line: the message on the left, cut short if need be, and every button on the right. */}
+        <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+          <Box flexDirection="row" gap={1} flexShrink={1}>
+            <Text color="#d97757">{o.stage === 'compacting' ? '◌' : o.stage === 'done' ? '✔' : '✳'}</Text>
+            <Text wrap="truncate-end">{message}</Text>
+          </Box>
+          <Box flexDirection="row" gap={1} flexShrink={0}>
+            {o.stage === 'ask' && !e.props.isWorking && <Button key="now" label="Compact now" variant="primary" onPress={() => compactNow($, draft)} />}
+            {o.stage === 'ask' && <Button key="after" label="After reply" onPress={() => setOffer($, cur => ({ ...cur, stage: 'armed' }))} />}
+            {o.stage === 'ask' && <Button key="notnow" label="Later" onPress={() => notNow($)} />}
+            {o.stage === 'armed' && !e.props.isWorking && <Button key="now" label="Compact now" variant="primary" onPress={() => compactNow($, draft)} />}
+            {o.stage === 'armed' && <Button key="cancel" label="Cancel" onPress={() => notNow($)} />}
+            {o.stage === 'failed' && !e.props.isWorking && <Button key="retry" label="Try again" variant="primary" onPress={() => compactNow($, draft)} />}
+            {o.stage === 'failed' && <Button key="dismiss" label="Dismiss" onPress={() => notNow($)} />}
+            {o.stage === 'done' && <Button key="ok" label="Dismiss" onPress={() => setOffer($, () => HIDDEN)} />}
+          </Box>
         </Box>
-        {o.stage === 'ask' && (
+        {/* The second line, only while asking. */}
+        {o.stage === 'ask' && !e.props.isWorking && (
           <Input
             key="keep"
-            placeholder="Optional: what the summary must keep, then press Enter to compact"
+            placeholder="Optional: what the summary must keep, then Enter to compact"
             value={draft}
             submitLabel="compact"
             onInput={value => {
@@ -203,15 +243,6 @@ export const register: Register = on => {
             onSubmit={value => compactNow($, value)}
           />
         )}
-        <Box flexDirection="row" gap={1}>
-          {o.stage === 'ask' && <Button key="now" label="Compact now" variant="primary" onPress={() => compactNow($, draft)} />}
-          {o.stage === 'ask' && <Button key="after" label="After the next reply" onPress={() => setOffer($, cur => ({ ...cur, stage: 'armed' }))} />}
-          {o.stage === 'ask' && <Button key="notnow" label="Not now" onPress={() => notNow($)} />}
-          {o.stage === 'armed' && !e.props.isWorking && <Button key="now" label="Compact now" variant="primary" onPress={() => compactNow($, draft)} />}
-          {o.stage === 'armed' && <Button key="cancel" label="Cancel" onPress={() => notNow($)} />}
-          {o.stage === 'failed' && <Button key="retry" label="Try again" variant="primary" onPress={() => compactNow($, draft)} />}
-          {o.stage === 'failed' && <Button key="dismiss" label="Dismiss" onPress={() => notNow($)} />}
-        </Box>
       </Box>
     )
   })

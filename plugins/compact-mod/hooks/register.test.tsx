@@ -74,15 +74,17 @@ for (const surface of ['desktop', 'terminal'] as const) {
   })
 }
 
-test('Compact now compacts, hides the row and says how much it saved', async ($, on) => {
+test('Compact now compacts, shows it finished and says how much it saved', async ($, on) => {
   const w = world(on)
   await start($, w)
   w.tokens = 150_000
   await reply($, w)
   await press($, w, 'now')
   expect(w.compacts.length, 'one compaction').toBe(1)
-  expect((await shown($)).keys, 'row gone').toEqual([])
-  expect(w.toasts.join(' '), 'the saving').toContain('150k → 20k')
+  const done = await shown($)
+  expect(done.text, 'finished, in the row').toContain('from 150k to 20k tokens (87% smaller)')
+  expect(done.keys, 'only dismiss').toEqual(['ok'])
+  expect(w.toasts.join(' '), 'the saving').toContain('from 150k to 20k tokens (87% smaller)')
 })
 
 test('the text field becomes the compaction instructions', async ($, on) => {
@@ -109,7 +111,7 @@ test('After the next reply waits, then compacts when the next reply ends', async
   expect(w.compacts.length, 'compacted after the reply').toBe(1)
 })
 
-test('Not now hides it until the context grows another 40k', async ($, on) => {
+test('Later hides it until the context grows another 40k', async ($, on) => {
   const w = world(on)
   await start($, w)
   w.tokens = 130_000
@@ -124,13 +126,13 @@ test('Not now hides it until the context grows another 40k', async ($, on) => {
   expect((await shown($)).keys, 'back at +41k').toEqual(['now', 'after', 'notnow'])
 })
 
-test('hidden while Claude works; a skipped compaction shows why with Try again', async ($, on) => {
+test('while Claude works the row stays without Compact now; a skipped compaction shows why with Try again', async ($, on) => {
   const w = world(on)
   await start($, w)
   w.tokens = 150_000
   await reply($, w)
   const busy = await mount($, 'desktop', true)
-  expect((await busy.findAll({ type: 'Button' })).length, 'nothing over a running turn').toBe(0)
+  expect((await busy.findAll({ type: 'Button' })).map(b => b.key), 'still shown, nothing that compacts mid-turn').toEqual(['after', 'notnow'])
   await busy.unmount()
   w.skip = 'a hook said no'
   await press($, w, 'now')
@@ -168,4 +170,14 @@ test('a second press while compacting does nothing; the armed row offers no Comp
   await press($, w, 'now')
   await press($, w, 'cancel').catch(() => undefined)
   expect(w.compacts.length, 'one compaction').toBe(1)
+})
+
+test('a compaction from elsewhere shows finished, and the line goes after the next reply', async ($, on) => {
+  const w = world(on)
+  await start($, w)
+  w.tokens = 150_000
+  await $.session.compact({ messages: [{ role: 'user', text: 'hi', toolUses: [] }], trigger: 'manual' } as never)
+  expect((await shown($)).text, 'finished').toContain('from 150k to 20k tokens (87% smaller)')
+  await reply($, w)
+  expect((await shown($)).keys, 'gone').toEqual([])
 })

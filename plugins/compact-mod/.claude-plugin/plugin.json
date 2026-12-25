@@ -1,6 +1,6 @@
 {
   "name": "compact-mod",
-  "version": "0.1.0",
-  "description": "Offers /compact in a row above the prompt when the context gets full (Compact now, After the next reply, Not now), instead of a question pop-up; also /compact-mod",
+  "version": "0.1.2",
+  "description": "Offers /compact in a row above the prompt when the context gets full (Compact now, After reply, Later), instead of a question pop-up; also /compact-mod",
   "types": "./types/index.d.ts"
 }
