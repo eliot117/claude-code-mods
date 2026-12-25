@@ -135,3 +135,9 @@ None.
 ---
 
 Shared as-is as part of claude-code-playground. Not an official Anthropic product; no support or maintenance is implied. See the root README and LICENSE.
+
+## 0.3.0
+
+- The pane shows every changed line, wrapped, with line numbers, and is as tall as the change. A very large diff is split into parts.
+- **Open file** (`o`) opens the file in the app's Files pane at the first changed line. A file outside the session's folders is shown in Explorer.
+- Buttons sit above the diff, so they stay in reach on long changes.

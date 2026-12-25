@@ -12,13 +12,16 @@
 import { claudeDirOf, findPaths, mkdirs, removeFile } from "./platform";
 
 const PANE_ID = "replay-theater";
-const MAX_DIFF_LINES = 12;
+const MAX_DIFF_LINES = 12; // the band above the prompt only; the pane shows every line
+// One drawing holds 100,000 characters in all, so a huge diff is paged.
+const PAGE_CHARS = 60000;
+const PAGE_LINES = 600;
 const MAX_LCS_LINES = 400;
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
 
 // Module state. `pending` fills during a turn; `replay` is the last finished
 // turn's steps, the ones the pane shows.
-const state = { pending: [], replay: [], index: 0, isOpen: false, inBand: false, turns: 0 };
+const state = { pending: [], replay: [], index: 0, page: 0, isOpen: false, inBand: false, turns: 0 };
 
 // The /mods switchboard turns this mod off in every chat with switches.json.
 // "replay-theater:hidden": true in the same file hides the hint band and closes the pane.
@@ -101,11 +104,22 @@ function splitLines(text) {
 
 // A line diff. Small inputs get an LCS diff, so unchanged lines show as
 // context; large ones fall back to all-removed then all-added.
-function diffLines(oldText, newText) {
+// Gives each row its line number in the file: the new file's, or the old one's
+// for a removed line.
+function numbered(rows, at) {
+  let before = at, after = at;
+  for (const r of rows) {
+    if (r.op === "-") r.n = before++;
+    else { r.n = after++; if (r.op === " ") before++; }
+  }
+  return rows;
+}
+
+function diffLines(oldText, newText, at = 1) {
   const a = splitLines(oldText);
   const b = splitLines(newText);
   if (a.length > MAX_LCS_LINES || b.length > MAX_LCS_LINES) {
-    return [...a.map((t) => ({ op: "-", t })), ...b.map((t) => ({ op: "+", t }))];
+    return numbered([...a.map((t) => ({ op: "-", t })), ...b.map((t) => ({ op: "+", t }))], at);
   }
   const n = a.length, m = b.length;
   const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
@@ -121,7 +135,7 @@ function diffLines(oldText, newText) {
   }
   while (i < n) out.push({ op: "-", t: a[i++] });
   while (j < m) out.push({ op: "+", t: b[j++] });
-  return trimContext(out);
+  return trimContext(numbered(out, at));
 }
 
 // Keep one line of context around each change, so a long file's Write shows
@@ -150,12 +164,18 @@ async function stepsFor($, e) {
   let cwd = "";
   try { cwd = await $.session.cwd(); } catch { /* keep the full path */ }
   const file = relPath(cwd, e.file_path);
-  if (e.tool === "Edit") {
-    return [{ tool: "Edit", file, diff: diffLines(e.old_string, e.new_string), note: e.replace_all ? "replace all" : "" }];
-  }
-  if (e.tool === "MultiEdit" && Array.isArray(e.edits)) {
-    return e.edits.map((ed, k) => ({
-      tool: "MultiEdit", file, diff: diffLines(ed.old_string, ed.new_string), note: `edit ${k + 1} of ${e.edits.length}`,
+  const path = e.file_path;
+  if (e.tool === "Edit" || (e.tool === "MultiEdit" && Array.isArray(e.edits))) {
+    let before = "";
+    try { before = (await $.fs.read(path)).replace(/\r\n/g, "\n"); } catch { /* numbers then start at 1 */ }
+    const lineOf = (text) => {
+      const i = text ? before.indexOf(text.replace(/\r\n/g, "\n")) : -1;
+      return i < 0 ? 1 : before.slice(0, i).split("\n").length;
+    };
+    const edits = e.tool === "Edit" ? [e] : e.edits;
+    return edits.map((ed, k) => ({
+      tool: e.tool, file, path, diff: diffLines(ed.old_string, ed.new_string, lineOf(ed.old_string)),
+      note: e.tool === "MultiEdit" ? `edit ${k + 1} of ${edits.length}` : e.replace_all ? "replace all" : "",
     }));
   }
   if (e.tool === "Write") {
@@ -167,7 +187,7 @@ async function stepsFor($, e) {
         isNew = false;
       }
     } catch { /* unreadable: show it as a new file */ }
-    return [{ tool: "Write", file, diff: diffLines(before, e.content), note: isNew ? "new file" : "rewrite" }];
+    return [{ tool: "Write", file, path, diff: diffLines(before, e.content), note: isNew ? "new file" : "rewrite" }];
   }
   return [];
 }
@@ -180,12 +200,14 @@ function hintText() {
 async function openReplay($) {
   if (!state.replay.length) return false;
   state.index = 0;
+  state.page = 0;
   state.isOpen = true;
   // The pane only takes the keyboard while nothing else holds it. Hide the
   // band first (it held the keys if its button was pressed), then open.
   $.ui.invalidate("ui.render");
   await $.clock.sleep(200);
-  const rows = Math.min(MAX_DIFF_LINES + 8, 22);
+  // As tall as the longest change, so a short one gets a short pane.
+  const rows = Math.min(Math.max(...state.replay.map((s) => s.diff.length)) + 9, 200);
   const placed = await $.ui.open({ id: PANE_ID, title: "Replay Theater", focus: true, closeOnEscape: true, rows, columns: 58 });
   // No room for a pane (a narrow terminal): draw the replay in the band.
   state.inBand = placed?.isPlaced === false;
@@ -193,32 +215,80 @@ async function openReplay($) {
   return true;
 }
 
+function paginate(rows) {
+  const pages = [[]];
+  let chars = 0;
+  for (const r of rows) {
+    const last = pages[pages.length - 1];
+    if (last.length && (last.length >= PAGE_LINES || chars + r.t.length > PAGE_CHARS)) { pages.push([r]); chars = 0; }
+    else last.push(r);
+    chars += r.t.length + 12;
+  }
+  return pages;
+}
+
+// Opens the changed file in the app's Files pane, at its first changed line.
+// A file outside the session's folders is shown in Explorer instead.
+async function openFile($, step) {
+  if (!step.path) return;
+  const line = step.diff.find((l) => l.op === "+" || l.op === "-")?.n || 1;
+  const show = async () => {
+    try {
+      const ran = await $.tool.call({ tool: "mcp__ccd_view__show_pane", pane: "file", path: step.path, line, keep: true });
+      if (ran.deny !== undefined || ran.isError) return null;
+      return ran.text ?? String(ran.result ?? "");
+    } catch { return null; }
+  };
+  let said = await show();
+  // The app keeps the clicked tab in front: step aside, then ask again.
+  if (said !== null && /stays in front/i.test(said)) {
+    state.isOpen = false;
+    await $.ui.close({ id: PANE_ID });
+    said = await show();
+    $.ui.toast("Replay Theater: closed for the file. /replay brings it back.");
+  }
+  if (said === null) {
+    const isWindows = /^[A-Za-z]:/.test(step.path);
+    if (isWindows) {
+      await $.process.run(["explorer.exe", `/select,${step.path.replace(/\//g, "\\")}`]).catch(() => undefined);
+      $.ui.toast("Replay Theater: outside the session's folders, shown in Explorer.");
+    } else $.ui.toast(`Replay Theater: could not open ${step.path}`);
+  }
+}
+
 // The replay view: one step at a time. Drawn in the Pane, or in the band
 // above the prompt when the surface can't place a pane.
 function replayView($, e, inBand) {
     const { Box, Text, Button } = $.ui.resolve(e);
-    const maxDiff = inBand ? Math.max(3, Math.min(MAX_DIFF_LINES, (e.maxRows || 20) - 7)) : MAX_DIFF_LINES;
     const total = state.replay.length;
     if (!total) return Text({ dimColor: true, children: "No edits to replay." });
     const k = Math.max(0, Math.min(state.index, total - 1));
     const step = state.replay[k];
     const width = Math.max(40, (e.bodyColumns || 100) - 4);
     const { add, del } = countChanges(step.diff);
-    const shown = step.diff.slice(0, maxDiff);
+    const maxDiff = inBand ? Math.max(3, Math.min(MAX_DIFF_LINES, (e.maxRows || 20) - 7)) : PAGE_LINES;
+    const pages = inBand ? [step.diff.slice(0, maxDiff)] : paginate(step.diff);
+    const page = Math.max(0, Math.min(state.page, pages.length - 1));
+    const shown = pages[page];
+    const gutter = String(Math.max(1, ...step.diff.map((l) => l.n || 0))).length;
 
     const diffRows = shown.map((l, n) => {
       const color = l.op === "+" ? "green" : l.op === "-" ? "red" : undefined;
-      const line = `${l.op === "~" ? " " : l.op} ${l.t}`.slice(0, width);
-      return Text({ key: `d${n}`, color, dimColor: l.op === " " || l.op === "~", wrap: "truncate-end", children: line });
+      const no = String(l.n || "").padStart(gutter);
+      const line = `${no} ${l.op === "~" ? " " : l.op} ${l.t.replace(/\t/g, "  ")}`;
+      // The pane wraps long lines so all of the code can be read; the band cuts them.
+      return Text({ key: `d${n}`, color, dimColor: l.op === " " || l.op === "~",
+        wrap: inBand ? "truncate-end" : "wrap", children: inBand ? line.slice(0, width) : line });
     });
-    if (step.diff.length > maxDiff) diffRows.push(Text({ key: "more", dimColor: true, children: `  … ${step.diff.length - maxDiff} more lines` }));
+    if (inBand && step.diff.length > maxDiff) diffRows.push(Text({ key: "more", dimColor: true, children: `  … ${step.diff.length - maxDiff} more lines` }));
     if (!shown.length) diffRows.push(Text({ key: "empty", dimColor: true, children: "  (no line changes)" }));
 
     // The step list: one cell per step, the current one highlighted.
     const strip = state.replay.map((s, n) =>
       Text({ key: `s${n}`, inverse: n === k, color: n === k ? "cyan" : undefined, dimColor: n !== k, children: ` ${n + 1} ` }));
 
-    const go = (to) => { state.index = Math.max(0, Math.min(to, total - 1)); $.ui.invalidate("ui.render"); };
+    const go = (to) => { state.index = Math.max(0, Math.min(to, total - 1)); state.page = 0; $.ui.invalidate("ui.render"); };
+    const turnPage = (to) => { state.page = to; $.ui.invalidate("ui.render"); };
     const close = () => {
       state.isOpen = false;
       if (!state.inBand) $.ui.close({ id: PANE_ID });
@@ -240,12 +310,18 @@ function replayView($, e, inBand) {
           Text({ color: "green", children: `+${add}` }),
           Text({ color: "red", children: `-${del}` }),
         ] }),
-        Box({ flexDirection: "column", marginTop: 1, children: diffRows }),
         Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
           Button({ key: "prev", label: "◀ Prev", hotkey: "p", onPress: () => go(k - 1) }),
           Button({ key: "next", label: "Next ▶", hotkey: "n", autoFocus: true, onPress: () => go(k + 1) }),
+          Button({ key: "open-file", label: "Open file", hotkey: "o", onPress: () => openFile($, step) }),
           Button({ key: "close", label: "Close", hotkey: "c", onPress: close }),
         ] }),
+        Box({ flexDirection: "column", marginTop: 1, mono: true, children: diffRows }),
+        ...(pages.length > 1 ? [Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
+          Text({ dimColor: true, children: `part ${page + 1} of ${pages.length}` }),
+          Button({ key: "page-up", label: "▲ Earlier lines", onPress: () => turnPage(Math.max(0, page - 1)) }),
+          Button({ key: "page-down", label: "▼ Later lines", onPress: () => turnPage(Math.min(pages.length - 1, page + 1)) }),
+        ] })] : []),
       ],
     });
 }
