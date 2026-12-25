@@ -181,6 +181,8 @@ test('a compaction from elsewhere shows finished, and the line goes after the ne
   await start($, w)
   w.tokens = 150_000
   await $.session.compact({ messages: [{ role: 'user', text: 'hi', toolUses: [] }], trigger: 'manual' } as never)
+  await w.clock.advance(500)
+  await w.clock.settle()
   expect((await shown($)).text, 'finished').toContain('from 150k to 20k tokens (10% context)')
   await reply($, w)
   expect((await shown($)).keys, 'gone').toEqual([])
