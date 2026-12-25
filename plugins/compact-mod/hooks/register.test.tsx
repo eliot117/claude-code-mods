@@ -7,10 +7,10 @@ type $T = Parameters<Body>[0]
 function world(on: Parameters<Body>[1]) {
   mock.env(on, { HOME: '/home/u' })
   const clock = mock.clock(on)
-  const w = { tokens: 50_000, window: 200_000, compacts: [] as Array<string | undefined>, files: {} as Record<string, string>, skip: '', toasts: [] as string[], clock }
+  const w = { tokens: 50_000, window: 200_000, limit: 0, compacts: [] as Array<string | undefined>, files: {} as Record<string, string>, skip: '', toasts: [] as string[], clock }
   const key = (p: string) => p.split(String.fromCharCode(92)).join('/').replace(/^.*\/\.claude\//, '~/.claude/')
   on('session.start', async ($, e) => ({ cwd: e.cwd }) as never)
-  on('session.usage', async () => ({ value: { context: { tokens: w.tokens, window: w.window } } }) as never)
+  on('session.usage', async () => ({ value: { context: { tokens: w.tokens, window: w.window, ...(w.limit ? { breakdown: { rawMaxTokens: w.limit } } : {}) } } }) as never)
   on('session.compact', async ($, e) => {
     if (w.skip) return { skip: w.skip } as never
     w.compacts.push(e.instructions)
@@ -180,4 +180,14 @@ test('a compaction from elsewhere shows finished, and the line goes after the ne
   expect((await shown($)).text, 'finished').toContain('from 150k to 20k tokens (87% smaller)')
   await reply($, w)
   expect((await shown($)).keys, 'gone').toEqual([])
+})
+
+test('a smaller auto-compact limit is the window measured against', async ($, on) => {
+  const w = world(on)
+  w.window = 1_000_000
+  w.limit = 400_000
+  w.tokens = 300_000
+  await start($, w)
+  await reply($, w)
+  expect((await shown($)).text).toContain('~300k of 400k (75%)')
 })

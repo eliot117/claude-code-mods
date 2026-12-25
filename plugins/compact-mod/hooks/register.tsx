@@ -45,9 +45,12 @@ async function setOffer($: EngineInterface, change: (cur: Offer) => Offer) {
 
 /** The context now: tokens and window, or null when the engine has no count yet. */
 async function measure($: EngineInterface) {
-  const { context } = await $.session.usage()
-  if (!context.tokens || !context.window) return null
-  return { tokens: context.tokens, window: context.window }
+  // The breakdown carries the window /context measures against: a smaller auto-compact
+  // limit (say 400k) rather than the model's own. `summary` counts locally and is free.
+  const { context } = await $.session.usage({ breakdown: 'summary' })
+  const window = context.breakdown?.rawMaxTokens || context.window
+  if (!context.tokens || !window) return null
+  return { tokens: context.tokens, window }
 }
 
 /** After a reply: show the row, run an armed compaction, or clear a row that no longer applies. */
