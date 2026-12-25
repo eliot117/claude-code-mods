@@ -2235,6 +2235,12 @@ async function bashPart(
 // ============================================================================
 
 const MASCOT_PX = 56
+const COUNT_PX = 20
+const countWidth = (n: number) => 4 + String(n).length * 11
+/** The number of cards done, drawn large and bold in the Haiku teal (text has one size). */
+function countSvg(n: number) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${countWidth(n)} ${COUNT_PX}"><text x="1" y="16" font-family="system-ui, sans-serif" font-size="17" font-weight="800" fill="${HAIKU}">${n}</text></svg>`
+}
 
 // The Haiku reader: a round teal reader with glasses and a sprout, holding a page. Smooth shapes, not pixel
 // rects, so it never reads as Helper Desk's crab. It moves (eyes scan, page bobs, sprout sways) only while
@@ -2504,8 +2510,14 @@ export const register: Register = on => {
     const rest = list.length ? [after ? `${fmt(before)} to ${fmt(after)} tokens` : '', handed.length ? `Haiku ${usdText(usd)}` : ''].filter(Boolean).map(t => ` · ${t}`).join('') : ''
     const summary = list.length ? (
       <Box flexDirection="row">
-        <Text bold color={HAIKU}>{`${list.length}`}</Text>
-        {rest ? <Text dimColor wrap="wrap">{rest}</Text> : null}
+        {Svg ? (
+          <Box key="count" flexShrink={0} marginRight={1}>
+            <Svg source={countSvg(list.length)} alt={`${list.length}`} width={countWidth(list.length)} height={COUNT_PX} />
+          </Box>
+        ) : (
+          <Text bold color={HAIKU}>{`${list.length}`}</Text>
+        )}
+        {rest ? <Text dimColor wrap="wrap">{rest.slice(Svg ? 3 : 0)}</Text> : null}
       </Box>
     ) : (
       <Text dimColor wrap="wrap">Nothing handed to Haiku yet</Text>

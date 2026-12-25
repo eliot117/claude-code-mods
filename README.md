@@ -13,6 +13,12 @@ claude plugin install all-mods@eliot-mods
 
 Inside a Claude Code session, the same two commands are `/plugin marketplace add eliot117/claude-code-mods` and `/plugin install all-mods@eliot-mods`. Run `/reload-plugins` or start a new chat afterwards.
 
+## Turn on auto-update
+
+Do this once on each device that installed from GitHub. Claude Code leaves it off by default.
+
+In a terminal run `claude`, then `/plugin` → **Marketplaces** → `eliot-mods` → turn on auto-update. New versions are then downloaded after a session starts, and `/reload-plugins` loads them.
+
 `all-mods` holds no code of its own. It lists the 13 mods below as dependencies, so Claude Code installs them with it.
 
 While `all-mods` is on, Claude Code will not let you turn off a single mod, including from `/mods`. To choose mods one by one, turn the bundle off. The mods stay installed and on:

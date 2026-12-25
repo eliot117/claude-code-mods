@@ -308,11 +308,17 @@ export function register(on, options) {
     if (!state.replay.length || state.isOpen) return next(e);
     const rest = await next(e);
     const { Box, Text, Button } = $.ui.resolve(e);
+    // The hint and its button on the left, Hide at the far right. Hide holds in
+    // every chat, like the other mods' Hide: /replay or /mods brings it back.
+    const hide = async () => { await setHidden($, true); $.ui.invalidate("ui.render"); };
     const band = Box({
-      key: "replay-band", flexDirection: "row", gap: 2, paddingX: 1,
+      key: "replay-band", flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 2, paddingX: 1,
       children: [
-        Text({ color: "magenta", bold: true, children: hintText() }),
-        Button({ key: "open-replay", label: "Replay", hotkey: "r", onPress: () => openReplay($) }),
+        Box({ flexDirection: "row", gap: 2, children: [
+          Text({ color: "magenta", bold: true, children: hintText() }),
+          Button({ key: "open-replay", label: "Replay", hotkey: "r", onPress: () => openReplay($) }),
+        ] }),
+        Button({ key: "hide-replay", label: "Hide", role: "dismiss", onPress: hide }),
       ],
     });
     return rest ? Box({ flexDirection: "column", children: [rest, band] }) : band;

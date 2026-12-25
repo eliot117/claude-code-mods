@@ -1,4 +1,5 @@
 import type { EngineInterface, Register, SessionMessage } from 'claude-code'
+import { NESTED_TOOLS, briefs, earlierIds, merge, nestedIn, noteCall, section, type Nested } from './nested'
 import { claudeDirOf, copyText, findPaths, isWin, mkdirs, openWith, pasteKeys, ps, removeFile } from './platform'
 
 import type { Panel, Step } from '../types'
@@ -372,6 +373,8 @@ function redact(text: string) {
   return text
     .replace(/\b(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|xox[abp]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,})\b/g, '<secret removed>')
     .replace(/(Bearer\s+)[A-Za-z0-9._-]{20,}/g, '$1<secret removed>')
+    .replace(/\b(gh[ousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|sbp_[a-f0-9]{30,}|sb_secret_[\w-]{16,}|ntn_\w{30,}|apify_api_\w{20,}|fc-[a-f0-9]{32}|[sr]k_(?:live|test)_\w{20,}|glpat-[\w-]{20,}|npm_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|eyJ[\w-]{15,}\.eyJ[\w-]{15,}\.[\w-]{10,})/g, '<secret removed>')
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '<secret removed>')
 }
 
 function slug(text: string) {
@@ -438,6 +441,77 @@ function toast($: EngineInterface, text: string) {
     .catch(() => undefined)
 }
 
+// The nested sessions this chat started. Kept in the store: a compaction drops the calls.
+async function savedNested($: EngineInterface): Promise<Nested[]> {
+  if (!sid) return []
+  const saved = await $.store.get(`nested:${sid}`)
+  return Array.isArray(saved) ? (saved as Nested[]) : []
+}
+
+// Notes wait for each other, so two calls finishing together cannot drop one.
+let noting: Promise<void> = Promise.resolve()
+
+function noteNested($: EngineInterface, tool: string, input: Record<string, unknown>, said: string) {
+  noting = noting
+    .then(async () => {
+      if (!sid) return
+      // A new id after a compaction: carry the old list over before adding to it.
+      const list = (await $.store.get(`nested:${sid}`)) === undefined ? await earlierNested($) : await savedNested($)
+      // Secrets never reach the store either.
+      const clean = Object.fromEntries(Object.entries(input).map(([k, v]) => [k, typeof v === 'string' ? redact(v) : v]))
+      const next = noteCall(list, tool, clean, said)
+      if (next !== list) await $.store.set(`nested:${sid}`, next)
+    })
+    // Nothing here may throw: the tool has already run.
+    .catch(err => log($, `nested: ${String(err)}`).catch(() => undefined))
+  return noting
+}
+
+// What was saved under the chat's ids from before it compacted.
+async function earlierNested($: EngineInterface): Promise<Nested[]> {
+  try {
+    const projects = `${claudeDirOf($)}/projects`
+    for (const d of await $.fs.list(projects)) {
+      const path = `${projects}/${d.name}/${sid}.jsonl`
+      if (d.kind !== 'dir' || d.name.startsWith('.') || !(await $.fs.exists(path))) continue
+      let records: string
+      if ((await $.fs.stat(path)).size <= 4 * 1024 * 1024) records = String(await $.fs.read(path))
+      else if (await isWin($)) {
+        const r = await ps(
+          $,
+          `$s=[IO.File]::Open($env:MODS_PATH,'Open','Read','ReadWrite'); $f=[IO.StreamReader]::new($s); try { while ($null -ne ($l=$f.ReadLine())) { if ($l.StartsWith('{"type":"derived-from"',[StringComparison]::Ordinal)) { [Console]::Out.Write($l + [char]10) } } } finally { $f.Close() }`,
+          { MODS_PATH: path },
+          { timeoutMs: 20_000 },
+        )
+        records = r.stdout
+      } else records = (await $.process.run(['grep', '^{"type":"derived-from"', path], { timeoutMs: 20_000 })).stdout
+      const lists: Nested[][] = []
+      for (const id of earlierIds(sid, records)) {
+        const saved = await $.store.get(`nested:${id}`)
+        if (Array.isArray(saved)) lists.push(saved as Nested[])
+      }
+      return merge(...lists)
+    }
+  } catch (err) {
+    await log($, `nested, earlier ids: ${String(err)}`)
+  }
+  return []
+}
+
+// Writes the full briefs beside the handoffs and returns the part the handoff carries.
+async function nestedPart($: EngineInterface, messages: readonly SessionMessage[]): Promise<string> {
+  try {
+    const list = merge((await $.store.get(`nested:${sid}`)) === undefined ? await earlierNested($) : [], nestedIn(messages), await savedNested($))
+    if (!list.length) return ''
+    const file = `${claudeDirOf($)}/handoffs/${await stamp($)}-${sid.slice(0, 8)}-nested.md`
+    await $.fs.write(file, redact(briefs(list, sid)))
+    return `\n\n${redact(section(list, tilde(file)))}`
+  } catch (err) {
+    await log($, `nested sessions left out: ${String(err)}`)
+    return '\n\n## Nested sessions to rebuild\nWARNING: their briefs could not be saved. Ask the user which nested sessions the old chat ran before going on.'
+  }
+}
+
 async function run($: EngineInterface) {
   if (busy) return
   busy = true
@@ -469,7 +543,8 @@ async function run($: EngineInterface) {
     await mkdirs($, `${claudeDirOf($)}/handoffs`)
     draftPath = `${claudeDirOf($)}/handoffs/${await stamp($)}-draft.md`
     const title = await sessionTitle($)
-    const draft = redact(withTitle(draftText(cwd, g), title))
+    const nested = await nestedPart($, messages)
+    const draft = redact(withTitle(draftText(cwd, g), title)) + nested
     await $.fs.write(draftPath, draft)
     handoffText = draft
     handoffPath = draftPath
@@ -487,7 +562,7 @@ async function run($: EngineInterface) {
     if (!reply.isAnswered) {
       throw new Error(reply.reason === 'api-error' ? `the model call failed (${reply.status ?? '?'})` : `no handoff came back (${reply.reason})`)
     }
-    const text = redact(withTitle(reply.text.trim().replace(/^```(?:markdown|md)?\n([\s\S]*)\n```$/, '$1'), title))
+    const text = redact(withTitle(reply.text.trim().replace(/^```(?:markdown|md)?\n([\s\S]*)\n```$/, '$1'), title)) + nested
     const saved = await step(
       $,
       4,
@@ -790,7 +865,15 @@ export const register: Register = on => {
 
   // One unfiltered hook: a typed tool matcher makes tsc recurse through the connector types.
   on('tool.call', async ($, e, next) => {
-    if ((e.tool as string) !== 'mcp__handoff__refresh') return next(e)
+    const tool = e.tool as string
+    if (tool !== 'mcp__handoff__refresh') {
+      const ran = await next(e)
+      // The main chat's own calls only: a subagent's sessions are not this chat's to rebuild.
+      if (!off && NESTED_TOOLS.test(tool) && ran.deny === undefined && !ran.isError && !e.agentId) {
+        await noteNested($, tool, e as unknown as Record<string, unknown>, ran.text ?? '')
+      }
+      return ran
+    }
     if (!off) pending = true
     const said = off
       ? 'Handoff (Refresh) is off. Tell the user to turn it on with /mods.'

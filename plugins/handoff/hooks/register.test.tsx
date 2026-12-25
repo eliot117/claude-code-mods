@@ -36,6 +36,8 @@ for (const surface of ['desktop', 'terminal'] as const) {
               { tool_use_id: 't1', tool: 'Read', input: { file_path: '/Users/test/vault/a.md' } },
               { tool_use_id: 't2', tool: 'Skill', input: { skill: 'plugin-authoring' } },
               { tool_use_id: 't3', tool: 'Bash', input: { command: 'cat ~/notes/b.md /tmp/x' } },
+              // A nested session from before the mod was loaded: found in the messages.
+              { tool_use_id: 't4', tool: 'mcp__ccd_session__start_session', input: { title: 'Live Inventory', model: 'opus', prompt: 'Own the inventory repo.' }, text: 'Started local_aaaaaaaa-1111 in the background.' },
             ],
           },
         ],
@@ -76,6 +78,10 @@ for (const surface of ['desktop', 'terminal'] as const) {
       return { value: undefined } as never
     })
     on('turn.complete', async () => ({ text: '' }) as never)
+    on('tool.call', async ($, e) => {
+      const made = (e as { tool: string }).tool === 'mcp__ccd_session__start_session'
+      return { result: {}, text: made ? 'Started local_bbbbbbbb-2222 in the background.' : 'Sent.' } as never
+    })
     on('ui.render', { component: 'AbovePrompt' }, async ($, e) => {
       const { Text } = $.ui.resolve(e)
       return <Text>REST</Text>
@@ -86,6 +92,11 @@ for (const surface of ['desktop', 'terminal'] as const) {
 
     let v = await $.ui.mount({ plugin: 'handoff', surface, component: 'AbovePrompt', props })
     expect(await v.find({ key: 'refresh' }), 'no offer below 250k').toBeUndefined()
+
+    // Nested sessions started and messaged while the chat runs.
+    await $.tool.call({ tool: 'mcp__ccd_session__start_session', title: 'Pilot Mode', prompt: `Own pilot mode. key ${'sk-' + 'abcdefghijklmnopqrstuvwxyz'}` } as never)
+    await $.tool.call({ tool: 'SendMessage', to: 'local_bbbbbbbb-2222', message: 'No toasts.' } as never)
+    expect(Object.keys(store).filter(k => k === 'nested:sid'), 'kept in the store').toHaveLength(1)
 
     tokens = 262_000
     await $.turn.complete({ answer: '' } as never)
@@ -103,7 +114,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(await v.find({ key: 'copy' }), 'ready: copy button').toBeDefined()
     expect(await v.find({ key: 'start' }), 'ready: start button').toBeDefined()
 
-    const saved = Object.entries(files).find(([k]) => k.includes('/.claude/handoffs/') && k.endsWith('.md') && !k.endsWith('-draft.md'))
+    const saved = Object.entries(files).find(([k]) => k.includes('/.claude/handoffs/') && k.endsWith('.md') && !k.endsWith('-draft.md') && !k.endsWith('-nested.md'))
     const logged = Object.entries(files).find(([k]) => k.endsWith('/handoff.log'))
     expect(logged?.[1] ?? '', 'the run is logged').toContain(' ok ')
     expect(Object.keys(files).some(k => k.endsWith('-draft.md')), 'a draft was saved before the model step').toBe(true)
@@ -116,6 +127,15 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(forkPrompt, 'tmp paths dropped').not.toContain('/tmp/x')
     expect(toasts, 'one toast for the saved handoff').toHaveLength(1)
     expect(toasts[0], 'tokens before and after, and the file').toMatch(/^Handoff: 262k to ~\d+(\.\dk)? tokens, saved \S+build-the-refresh-mod\.md$/)
+
+    const full = Object.entries(files).find(([k]) => k.endsWith('-nested.md'))?.[1] ?? ''
+    expect(full, 'the brief from the messages').toContain('Own the inventory repo.')
+    expect(full, 'the brief seen live').toContain('Own pilot mode.')
+    expect(full, 'the later instruction').toContain('No toasts.')
+    expect(full, 'secret removed from the briefs').not.toContain('sk-abcdefghij')
+    expect(saved?.[1] ?? '', 'the handoff says to rebuild them').toContain('## Nested sessions to rebuild')
+    expect(saved?.[1] ?? '').toContain('- Live Inventory\n- Pilot Mode')
+    expect(saved?.[1] ?? '', 'and where the briefs are').toContain('-nested.md')
 
     await v.press({ key: 'copy' })
     const copied = runs.find(r => r.argv[0] === 'pbcopy')

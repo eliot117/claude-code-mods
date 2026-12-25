@@ -9,7 +9,7 @@
       "name": "pilot-mode",
       "source": "./plugins/pilot-mode",
       "description": "Sets effort and picks subagent models; never switches your chat's model (modified AutoMode by Alex Ivy, MIT)",
-      "version": "0.18.1"
+      "version": "0.18.2"
     },
     {
       "name": "live-inventory",
@@ -33,7 +33,7 @@
       "name": "cache-clock",
       "source": "./plugins/cache-clock",
       "description": "Counts down until the prompt cache goes cold, with a Keep warm button (Ben AI)",
-      "version": "0.5.6"
+      "version": "0.6.1"
     },
     {
       "name": "ultimate-prompt-mod",
@@ -50,19 +50,19 @@
       "name": "compact-mod",
       "source": "./plugins/compact-mod",
       "description": "Offers /compact in a row above the prompt when the context gets full, instead of a question pop-up",
-      "version": "0.1.0"
+      "version": "0.1.2"
     },
     {
       "name": "reflect-mod",
       "source": "./plugins/reflect-mod",
       "description": "claude-reflect mod only: saves corrections to CLAUDE.md (BayramAnnakov/claude-reflect)",
-      "version": "3.5.3"
+      "version": "3.5.4"
     },
     {
       "name": "handoff",
       "source": "./plugins/handoff",
       "description": "Handoff to a fresh chat when a chat gets very long",
-      "version": "0.2.5"
+      "version": "0.3.0"
     },
     {
       "name": "loop-mod",

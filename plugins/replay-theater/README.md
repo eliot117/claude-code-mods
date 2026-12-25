@@ -21,6 +21,8 @@ The patterns it demonstrates:
 - A slash command (`/replay`) registered from `session.start` and handled in `command.run`.
 - A `Pane` with `Button` elements and hotkeys, with a fallback to the `AbovePrompt` band.
 
+**Hide**, at the far right of that row, takes the hint away in every chat. `/replay` or `/mods` brings it back.
+
 ## Demo
 
 After a rename, the hint above the prompt:
