@@ -69,6 +69,7 @@ test('the pane shows every changed line, with numbers, and opens the file', { ti
   const v = await $.ui.mount({ plugin: 'replay-theater', surface: 'desktop', component: 'Pane', requestId: 'replay-theater', props })
   expect(await v.find({ text: /55 \+ row 55/ }), 'the last line shows').toBeDefined()
   expect(await v.find({ text: /more lines/ }), 'nothing is cut').toBeUndefined()
+  expect(await v.find({ key: 'close' }), 'no Close button in the pane').toBeUndefined()
   await v.press({ key: 'open-file' })
   const opened = calls.find((c) => c.tool === 'mcp__ccd_view__show_pane')
   expect(opened?.path).toBe('/home/u/p/a.py')

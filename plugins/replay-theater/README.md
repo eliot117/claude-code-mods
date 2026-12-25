@@ -10,7 +10,7 @@ While a turn runs, Replay Theater records each file edit Claude makes (the Edit,
 ▶ Replay: 5 edits (press r)  [ Replay ]
 ```
 
-Open it, and a pane shows one edit at a time: the file, the tool, a count of added and removed lines, and a short diff in red and green. A strip of numbered cells shows every step, with the current one highlighted, and the header reads "step 2 of 5". Prev, Next and Close buttons move through the steps.
+Open it, and a pane shows one edit at a time: the file, the tool, a count of added and removed lines, and a short diff in red and green. A strip of numbered cells shows every step, with the current one highlighted, and the header reads "step 2 of 5". Prev, Next and Open file buttons move through the steps.
 
 Replay Theater only watches. It never blocks, changes or delays an edit.
 
@@ -57,7 +57,7 @@ Inline above the prompt in an 80-column terminal:
   - The idea had the pane open by itself after each turn. The built mod shows a one-line hint above the prompt instead, and opens the pane when you ask for it with `/replay` or the Replay button.
   - A pane only takes the keyboard while nothing else holds it. When the band's Replay button is pressed, the band holds the keys, so the mod hides the band and waits briefly before it opens the pane.
   - A Write can replace a whole file, so the diff keeps only one line of context around each change, and caps each step at 12 lines.
-  - Tested in Claude Code: a rename across three files made 5 edits, and the pane stepped through all of them with Prev, Next and Close. A Write of a new file showed as one step.
+  - Tested in Claude Code: a rename across three files made 5 edits, and the pane stepped through all of them with Prev, Next and Open file. A Write of a new file showed as one step.
 
 ## Run it
 
@@ -140,4 +140,4 @@ Shared as-is as part of claude-code-playground. Not an official Anthropic produc
 
 - The pane shows every changed line, wrapped, with line numbers, and is as tall as the change. A very large diff is split into parts.
 - **Open file** (`o`) opens the file in the app's Files pane at the first changed line. A file outside the session's folders is shown in Explorer.
-- Buttons sit above the diff, so they stay in reach on long changes.
+- 0.3.1: the buttons are the last row of the box, and the pane has no Close button (Escape closes it).

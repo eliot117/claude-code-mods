@@ -310,18 +310,20 @@ function replayView($, e, inBand) {
           Text({ color: "green", children: `+${add}` }),
           Text({ color: "red", children: `-${del}` }),
         ] }),
-        Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
-          Button({ key: "prev", label: "◀ Prev", hotkey: "p", onPress: () => go(k - 1) }),
-          Button({ key: "next", label: "Next ▶", hotkey: "n", autoFocus: true, onPress: () => go(k + 1) }),
-          Button({ key: "open-file", label: "Open file", hotkey: "o", onPress: () => openFile($, step) }),
-          Button({ key: "close", label: "Close", hotkey: "c", onPress: close }),
-        ] }),
         Box({ flexDirection: "column", marginTop: 1, mono: true, children: diffRows }),
         ...(pages.length > 1 ? [Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
           Text({ dimColor: true, children: `part ${page + 1} of ${pages.length}` }),
           Button({ key: "page-up", label: "▲ Earlier lines", onPress: () => turnPage(Math.max(0, page - 1)) }),
           Button({ key: "page-down", label: "▼ Later lines", onPress: () => turnPage(Math.min(pages.length - 1, page + 1)) }),
         ] })] : []),
+        // The buttons close the box. In the pane Escape closes it; the band
+        // has no such key, so only the band keeps a Close button.
+        Box({ flexDirection: "row", gap: 2, marginTop: 1, children: [
+          Button({ key: "prev", label: "◀ Prev", hotkey: "p", onPress: () => go(k - 1) }),
+          Button({ key: "next", label: "Next ▶", hotkey: "n", autoFocus: true, onPress: () => go(k + 1) }),
+          Button({ key: "open-file", label: "Open file", hotkey: "o", onPress: () => openFile($, step) }),
+          ...(inBand ? [Button({ key: "close", label: "Close", hotkey: "c", onPress: close })] : []),
+        ] }),
       ],
     });
 }
