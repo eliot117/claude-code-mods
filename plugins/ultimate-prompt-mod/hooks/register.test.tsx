@@ -10,7 +10,9 @@ type Reply = { text?: string; fail?: boolean; wait?: Promise<void> }
 function world(on: Parameters<Body>[1]) {
   mock.env(on, { HOME: '/home/u' })
   const clock = mock.clock(on)
-  const w = { pluginOnly: false, sent: [] as string[], box: '', canFill: true, reply: {} as Reply, systems: [] as string[], prompts: [] as string[], toasts: [] as string[], opened: 0, clock }
+  const w = { pluginOnly: false, sent: [] as string[], box: '', canFill: true, reply: {} as Reply, systems: [] as string[], prompts: [] as string[], toasts: [] as string[], opened: 0, clock,
+    // The panel: what was asked of the app, which panes are up, and the side panel's layout (null: no such tools).
+    panel: [] as string[], panes: [] as { id: string }[], layout: null as null | (() => Tab[]), shut: [] as string[] }
   on('ui.toast', async ($, e) => {
     w.toasts.push(e.text)
     return { value: undefined } as never
@@ -45,14 +47,32 @@ function world(on: Parameters<Body>[1]) {
     return { text: e.text }
   })
   on('ui.render', async () => ({ type: 'Box', props: {}, children: [] }) as never)
-  on('ui.open', async () => {
+  on('ui.open', async ($, e) => {
     w.opened += 1
+    w.panel.push((e as { focus?: boolean }).focus ? 'open in front' : 'open')
     return { value: { isPlaced: true } } as never
   })
-  on('ui.close', async () => ({ value: undefined }) as never)
+  on('ui.close', async () => {
+    w.panel.push('close')
+    return { value: undefined } as never
+  })
+  on('ui.panes', async () => ({ value: w.panes }) as never)
+  on('tool.call', async ($, e) => {
+    const call = e as unknown as { tool: string; pane?: string }
+    if (w.layout === null) return { deny: 'no such tool' } as never
+    if (call.tool === 'mcp__ccd_view__close_pane') w.shut.push(call.pane ?? '')
+    return { result: {}, text: JSON.stringify({ tabs: w.layout() }) } as never
+  })
   return w
 }
 type $T = Parameters<Body>[0]
+type Tab = { pane: string; shown: boolean; place?: string }
+/** Sees a press through: one that opens a new panel waits on the test's clock before opening it again. */
+async function through(w: ReturnType<typeof world>, pressed: Promise<unknown>) {
+  await w.clock.settle()
+  await w.clock.advance(500)
+  await pressed
+}
 const say = async ($: $T, text: string) => (await $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)) as { drop?: string }
 const mount = ($: $T, surface: 'terminal' | 'desktop' = 'desktop') =>
   $.ui.mount({ plugin: 'ultimate-prompt-mod', surface, component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 80 } as never })
@@ -60,7 +80,7 @@ const panel = ($: $T, surface: 'terminal' | 'desktop' = 'desktop') =>
   $.ui.mount({ plugin: 'ultimate-prompt-mod', surface, component: 'Pane', requestId: 'ultimate-prompt', props: { title: 'Improved prompt', isFocused: true, bodyColumns: 60, placement: 'dock' } as never })
 async function press($: $T, w: ReturnType<typeof world>, key: string, where = mount) {
   const ui = await where($)
-  await ui.press({ key })
+  await through(w, ui.press({ key }))
   await ui.unmount()
   await w.clock.settle()
 }
@@ -117,7 +137,7 @@ test('Improve prompt opens the panel with the new prompt and sends nothing', asy
   const w = world(on)
   await say($, OLD)
   await press($, w, 'improve')
-  expect(w.opened).toEqual(1)
+  expect(w.opened).toEqual(2)
   expect(w.sent).toEqual([])
   expect(w.systems[0]?.startsWith('SKILL BODY')).toEqual(true)
   expect(w.box).toEqual('')
@@ -166,12 +186,14 @@ test('while it is writing the original is blocked, other messages go through, no
   w.reply = { wait: new Promise<void>(done => (release = done)) }
   await say($, OLD)
   const ui = await mount($)
-  await ui.press({ key: 'improve' })
+  const pressed = ui.press({ key: 'improve' })
+  const moved = w.clock.advance(500)
+  await pressed
   await ui.unmount()
-  void w.clock.settle()
   expect((await say($, OLD)).drop !== undefined).toEqual(true)
   expect((await say($, 'and add dates')).drop).toEqual(undefined)
   release()
+  await moved
   await w.clock.settle()
   expect(w.sent).toEqual(['and add dates'])
   expect(await shown($)).toEqual(BETTER)
@@ -197,10 +219,13 @@ test('Cancel while writing returns the text to the box and drops the late rewrit
   w.reply = { wait: new Promise<void>(done => (release = done)) }
   await say($, OLD)
   const ui = await mount($)
-  await ui.press({ key: 'improve' })
+  const pressed = ui.press({ key: 'improve' })
   await ui.press({ key: 'cancel' })
+  const moved = w.clock.advance(500)
+  await pressed
   await ui.unmount()
   release()
+  await moved
   await w.clock.settle()
   expect(w.box).toEqual(OLD)
   expect(w.sent).toEqual([])
@@ -281,7 +306,45 @@ planner
   expect(w.sent.length).toEqual(3)
 })
 
-test('one toast each for the rewrite, an applied change and a send from the panel, with sizes', async ($, on) => {
+test('a handoff heading on its own line is never held: CRLF, pasted, either heading', async ($, on) => {
+  const w = world(on)
+  const texts = [
+    `# Handoff\n${tidy(130)}`,
+    `${tidy(130)}\r\n# Handoff (backup, from Cache Clock)\r\n${talk}`,
+    `<pasted_content id="a">\r\n# Handoff\r\n${tidy(130)}\r\n</pasted_content id="a">`,
+    `carry on <pasted_content id="b">\n# Handoff (backup, from Cache Clock)\n${tidy(130)}\n</pasted_content id="b">`,
+  ]
+  for (const text of texts) expect((await say($, text)).drop).toEqual(undefined)
+  expect(await buttons($)).toEqual([])
+  expect(w.systems).toEqual([])
+  expect(w.sent.length).toEqual(texts.length)
+})
+
+test('a prompt with "goal:" or a handoff heading is never held, however long or spoken', async ($, on) => {
+  const w = world(on)
+  const marks = ['Goal: ship it', 'goal: ship it', 'GOAL: ship it', '**Goal:** ship it', '**Goal**: ship it', '## Goal: ship it', '- Goal: ship it', 'so the goal: ship it', '# Handoff  ', '# Handoff (backup, from Cache Clock)\t']
+  const texts = marks.flatMap(mark => [`${mark}\n${tidy(300)}`, `${talk}\n${mark}\n${talk}`])
+  for (const text of texts) expect((await say($, text)).drop).toEqual(undefined)
+  expect(await buttons($)).toEqual([])
+  expect(w.systems).toEqual([])
+  expect(w.sent.length).toEqual(texts.length)
+})
+
+test('a marked prompt typed with the command is still held for the rewrite', async ($, on) => {
+  const w = world(on)
+  await $.command.run({ command: 'ultimate-prompt-hook', args: `Goal: ship it\n${tidy(130)}` })
+  await w.clock.advance(1)
+  expect(await buttons($)).toEqual(['improve', 'asis', 'cancel'])
+})
+
+test('handoff words inside a sentence or under another heading level are still asked about', async ($, on) => {
+  world(on)
+  for (const line of ['Write a # Handoff for me.', '## Handoff', '# Handoff notes']) {
+    expect((await say($, `${line}\n${tidy(130)}`)).drop !== undefined).toEqual(true)
+  }
+})
+
+test('one toast each for the rewrite, an applied change and a send from the panel, with sizes',async ($, on) => {
   const w = world(on)
   await say($, OLD)
   await press($, w, 'improve')
@@ -304,4 +367,185 @@ test('the panel says the original was sent; a failed rewrite and the row send to
   await say($, tidy(130))
   await press($, w, 'asis')
   expect(w.toasts.length).toEqual(1)
+})
+
+test('a new panel is opened, then closed and opened once more half a second later', async ($, on) => {
+  const w = world(on)
+  await say($, OLD)
+  const ui = await mount($)
+  const pressed = ui.press({ key: 'improve' })
+  await w.clock.settle()
+  expect(w.panel).toEqual(['close', 'open in front'])
+  await w.clock.advance(499)
+  expect(w.opened).toEqual(1)
+  await w.clock.advance(1)
+  await pressed
+  expect(w.panel).toEqual(['close', 'open in front', 'close', 'open in front'])
+})
+
+test('a panel already up is opened once, and presses in a row share one second open', async ($, on) => {
+  const w = world(on)
+  await say($, OLD)
+  await press($, w, 'improve')
+  w.panes = [{ id: 'ultimate-prompt' }]
+  w.opened = 0
+  await press($, w, 'open')
+  expect(w.opened).toEqual(1)
+  w.panes = []
+  w.opened = 0
+  const ui = await mount($)
+  const first = ui.press({ key: 'open' })
+  await w.clock.settle()
+  const second = ui.press({ key: 'open' })
+  await w.clock.settle()
+  await w.clock.advance(500)
+  await first
+  await second
+  // One each at once, then one second open for the two of them.
+  expect(w.opened).toEqual(3)
+  // The next press finds the panel up: the earlier press must not come back and close it.
+  w.panel = []
+  const third = ui.press({ key: 'open' })
+  await w.clock.settle()
+  w.panes = [{ id: 'ultimate-prompt' }]
+  await ui.press({ key: 'open' })
+  await w.clock.advance(500)
+  await third
+  expect(w.panel).toEqual(['close', 'open in front', 'close', 'open in front'])
+})
+
+test('Send, Cancel or Send original before the second open leaves the panel closed', async ($, on) => {
+  const w = world(on)
+  for (const [key, where] of [['sendnew', panel], ['cancel', mount], ['asis', panel]] as const) {
+    await say($, `${key} ${OLD}`)
+    await press($, w, 'improve')
+    w.panel = []
+    const row = await mount($)
+    const opening = row.press({ key: 'open' })
+    await w.clock.settle()
+    const other = await where($)
+    await other.press({ key })
+    await w.clock.advance(500)
+    await opening
+    await w.clock.settle()
+    // Opened once, closed by the button, and nothing after that.
+    expect(w.panel).toEqual(['close', 'open in front', 'close'])
+    await other.unmount()
+    await row.unmount()
+  }
+})
+
+test('the Plugin tab is brought forward by closing only the tabs in front of it', async ($, on) => {
+  const w = world(on)
+  // Files is in front, Changes behind it, the Plugin tab behind both. A terminal floats in its own window.
+  w.layout = () => [
+    { pane: 'other', shown: w.shut.includes('file') && w.shut.includes('diff') },
+    { pane: 'diff', shown: w.shut.includes('file') && !w.shut.includes('diff') },
+    { pane: 'file', shown: !w.shut.includes('file') },
+    { pane: 'terminal', shown: true, place: 'window' },
+  ]
+  await say($, OLD)
+  // After Improve prompt.
+  await press($, w, 'improve')
+  expect(w.shut).toEqual(['file', 'diff'])
+  expect(w.toasts).toContain('Ultimate Prompt: closed Files, Changes to show the panel.')
+  // And on the Open panel button.
+  w.shut = []
+  await press($, w, 'open')
+  expect(w.shut).toEqual(['file', 'diff'])
+})
+
+test('nothing is closed when the Plugin tab is in front, unlisted or floating, or the app has no such call', async ($, on) => {
+  const w = world(on)
+  await say($, OLD)
+  await press($, w, 'improve')
+  const layouts: Tab[][] = [
+    [{ pane: 'other', shown: true }, { pane: 'file', shown: true }],
+    [{ pane: 'file', shown: true }],
+    [{ pane: 'other', shown: true, place: 'window' }, { pane: 'file', shown: true }],
+    [{ pane: 'other', shown: false }, { pane: 'file', shown: false }],
+  ]
+  for (const tabs of layouts) {
+    w.layout = () => tabs
+    const ui = await mount($)
+    const pressed = ui.press({ key: 'open' })
+    await w.clock.settle()
+    await w.clock.advance(500)
+    // The unlisted case also waits for the Plugin tab, three times.
+    for (let i = 0; i < 3; i++) await w.clock.advance(150)
+    await pressed
+    await ui.unmount()
+    await w.clock.settle()
+  }
+  w.layout = null
+  w.opened = 0
+  await press($, w, 'open')
+  expect(w.shut).toEqual([])
+  expect(w.opened).toEqual(2)
+  // The only toast is the rewrite's own.
+  expect(w.toasts.length).toEqual(1)
+})
+
+test('neither text field draws a button of its own, and the change hint is short', async ($, on) => {
+  const w = world(on)
+  await say($, OLD)
+  await press($, w, 'improve')
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await panel($, surface)
+    const fields = (await ui.findAll({ type: 'Input' })) as unknown as { key: string; props: Record<string, unknown> }[]
+    await ui.unmount()
+    expect(fields.map(f => f.key)).toEqual(['prompt', 'change'])
+    // Any submitLabel, an empty one too, makes the app draw a button beside the field.
+    expect(fields.map(f => 'submitLabel' in f.props)).toEqual([false, false])
+    expect(String(fields[1]?.props.placeholder).length <= 24).toEqual(true)
+  }
+})
+
+test('Cancel while the tabs are being closed stops any more from closing', async ($, on) => {
+  const w = world(on)
+  await say($, OLD)
+  await press($, w, 'improve')
+  // The Plugin tab is not listed at first, so the loop waits, and Cancel lands during that wait.
+  let listed = false
+  w.layout = () => [{ pane: 'file', shown: true }, ...(listed ? [{ pane: 'other', shown: false }] : [])]
+  w.panes = [{ id: 'ultimate-prompt' }]
+  const row = await mount($)
+  const opening = row.press({ key: 'open' })
+  await w.clock.settle()
+  const other = await mount($)
+  await other.press({ key: 'cancel' })
+  listed = true
+  await w.clock.advance(150)
+  await opening
+  expect(w.shut).toEqual([])
+  await other.unmount()
+  await row.unmount()
+})
+
+test('a Plugin tab not listed yet is waited for, at most three times', async ($, on) => {
+  const w = world(on)
+  await say($, OLD)
+  await press($, w, 'improve')
+  w.panes = [{ id: 'ultimate-prompt' }]
+  // Listed from the given read on; each close_pane call reads the layout too, but only after it is listed.
+  const run = async (listedFrom: number) => {
+    let reads = 0
+    w.shut = []
+    w.layout = () => {
+      reads += 1
+      return [{ pane: 'file', shown: !w.shut.includes('file') }, ...(reads >= listedFrom ? [{ pane: 'other', shown: w.shut.includes('file') }] : [])]
+    }
+    const row = await mount($)
+    const opening = row.press({ key: 'open' })
+    await w.clock.settle()
+    for (let i = 0; i < 3; i++) await w.clock.advance(150)
+    await opening
+    await row.unmount()
+    return reads
+  }
+  await run(4)
+  expect(w.shut).toEqual(['file'])
+  // Never listed: the first read and three more, then nothing is closed.
+  expect(await run(99)).toEqual(4)
+  expect(w.shut).toEqual([])
 })

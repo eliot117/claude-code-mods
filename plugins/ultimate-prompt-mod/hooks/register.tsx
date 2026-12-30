@@ -15,6 +15,8 @@ const MODEL = 'haiku'
 const MAX_TOKENS = 8000
 const PANE = 'ultimate-prompt'
 const TITLE = 'Improved prompt'
+// How long after opening a new panel it is opened once more, so that the app switches to it.
+const REOPEN_MS = 500
 const HELD = 'Not sent. Choose above the box. On your phone, send it again to send it as it is.'
 const BUSY = 'Not sent: the new prompt is still being written. It opens in the side panel.'
 const RULES =
@@ -31,6 +33,8 @@ type Waiting = { original: string; stage: 'ask' | 'writing' | 'shown' | 'editing
 let waiting: Waiting | null = null
 /** Goes up whenever the row is answered, so a rewrite that arrives late is thrown away. */
 let run = 0
+/** Goes up with each open of the panel, so that only the latest open goes on to its second step. */
+let opens = 0
 /** What is typed in the change field, kept so that a redraw cannot wipe it. */
 let draft = ''
 /** The changes asked for in the panel and what came of each. */
@@ -58,6 +62,14 @@ export function soundsSpoken(text: string) {
 /** A prompt with a <role> tag is already written as a prompt: never improved. */
 export const isEngineered = (text: string) => /<role\b/i.test(text)
 
+/** A handoff (a line that is exactly its heading, typed or pasted) is already written: never improved. */
+export const isHandoff = (text: string) =>
+  /^# Handoff(?: \(backup, from Cache Clock\))?[ \t]*$/m.test(text.replace(/\r/g, '').replace(/<\/?pasted_content\b[^>]*>/g, '\n'))
+/** "Goal:" anywhere, any case, bold or not: the prompt already states its goal. */
+export const hasGoal = (text: string) => /goal[*_`]*:/i.test(text)
+/** The two strict rules: such a prompt is never offered a rewrite and never held, whatever else is true of it. */
+export const neverImprove = (text: string) => isHandoff(text) || hasGoal(text)
+
 const MIN_LINES = 4
 const MIN_SENTENCES = 3
 const LINE_CHARS = 80
@@ -67,7 +79,7 @@ const countLines = (text: string) => text.split('\n').reduce((n, l) => n + (l.tr
 const countSentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).filter(x => /[a-z0-9]{2}/i.test(x)).length
 
 export function worthAsking(text: string) {
-  if (text.startsWith('/') || isEngineered(text)) return false
+  if (neverImprove(text) || text.startsWith('/') || isEngineered(text)) return false
   // A floor, not a trigger: a prompt this big still has to pass the word test below.
   if (countLines(text) < MIN_LINES || countSentences(text) < MIN_SENTENCES) return false
   const words = countWords(text)
@@ -136,10 +148,88 @@ const reason = (err: unknown) => (err instanceof Error ? err.message : String(er
 
 const closePane = ($: EngineInterface) => $.ui.close({ id: PANE }).catch(() => undefined)
 
-/** One already open is closed first, so that it comes to the front of the other panels. */
+/** The side panel tabs listed in the app's layout, with the pane to close each one and its name on screen. */
+const CLOSABLE = [
+  ['diff', 'Changes'],
+  ['file', 'Files'],
+  ['terminal', 'Terminal'],
+  ['tasks', 'Background tasks'],
+  ['plan', 'Plan'],
+  ['artifact', 'Artifacts'],
+  ['preview', 'Browser'],
+] as const
+type Tab = { pane: string; shown?: boolean; place?: string }
+
+/** The tabs beside the conversation and in floating windows. None when the app has no such call. */
+async function layoutTabs($: EngineInterface): Promise<Tab[]> {
+  const ran = await $.tool.call({ tool: 'mcp__ccd_view__get_layout' })
+  if (ran.deny !== undefined || ran.isError) return []
+  let said: unknown = ran.text ?? ran.result
+  if (Array.isArray(said)) said = (said[0] as { text?: string } | undefined)?.text
+  if (typeof said === 'string') said = JSON.parse(said)
+  return (said as { tabs?: Tab[] } | undefined)?.tabs ?? []
+}
+
+/**
+ * No call pulls the app's Plugin tab (the pane "other" in its layout) forward, but it shows once the tabs in
+ * front of it are closed, as Replay Theater does it. Closed tabs return when their pane is opened again.
+ * Nothing is closed when the Plugin tab is in front already, in a window of its own, or still not listed after
+ * a few short waits (a panel just reopened may take a moment to appear). Stops as soon as `wanted` is false.
+ */
+async function raisePluginTab($: EngineInterface, wanted: () => boolean) {
+  const closed: string[] = []
+  const names: string[] = []
+  let waits = 0
+  try {
+    for (;;) {
+      if (!wanted()) break
+      const tabs = await layoutTabs($)
+      const plugin = tabs.filter(t => t.pane === 'other')
+      if (tabs.length > 0 && plugin.length === 0 && waits < 3) {
+        waits += 1
+        await $.clock.sleep(150)
+        continue
+      }
+      if (plugin.length === 0 || plugin.some(t => t.shown || t.place)) break
+      const front = CLOSABLE.find(([pane]) => !closed.includes(pane) && tabs.some(t => t.pane === pane && t.shown && !t.place))
+      if (front === undefined || !wanted()) break
+      const shut = await $.tool.call({ tool: 'mcp__ccd_view__close_pane', pane: front[0] })
+      if (shut.deny !== undefined || shut.isError) break
+      closed.push(front[0])
+      names.push(front[1])
+    }
+  } catch {
+    // No such calls here: the panel is open, only not in front.
+  }
+  if (names.length > 0) $.ui.toast(`Ultimate Prompt: closed ${names.join(', ')} to show the panel.`)
+}
+
+/**
+ * Opens the panel in front. The app switches to a tab it already has, not to one it has just made, so a panel
+ * that was closed is opened and then, a moment later, opened once more. The wait is inside the promise handed
+ * back to the press, so the second open counts as asked for too and a narrow window still places it.
+ */
 async function openPane($: EngineInterface) {
-  if ((await $.ui.panes().catch(() => [])).some(p => p.id === PANE)) await closePane($)
-  await $.ui.open({ id: PANE, title: TITLE, focus: true }).catch(() => $.ui.toast('Ultimate Prompt: could not open the side panel.'))
+  const turn = (opens += 1)
+  // False once a later open has started, or Send or Cancel has closed the panel.
+  const wanted = () => turn === opens && waiting !== null && waiting.stage !== 'ask'
+  // Checked before the close too, so that an earlier open never closes what a later one put up.
+  const go = async () => {
+    if (!wanted()) return undefined
+    await closePane($)
+    return wanted() ? $.ui.open({ id: PANE, title: TITLE, focus: true }) : undefined
+  }
+  try {
+    const wasOpen = (await $.ui.panes().catch(() => [])).some(p => p.id === PANE)
+    let opened = await go()
+    if (!wasOpen) {
+      await $.clock.sleep(REOPEN_MS)
+      opened = await go()
+    }
+    if (opened?.isPlaced && wanted()) await raisePluginTab($, wanted)
+  } catch {
+    $.ui.toast('Ultimate Prompt: could not open the side panel.')
+  }
 }
 
 /** Sends one text and closes the row and panel. Other typing in the box is left alone. `from` is set by the panel's buttons, which say what was sent. */
@@ -311,6 +401,16 @@ export const register: Register = on => {
     const images = (e.attachments?.length ?? 0) > 0
     const w = waiting
     const busy = w?.stage === 'writing' || w?.stage === 'editing'
+    // Ahead of every other rule, on the raw text so a paste on the same line as typed words still counts.
+    if (neverImprove(e.text)) {
+      // A row or rewrite for this same text, or a row not yet answered, is done with. A panel for another prompt stays.
+      if (w !== null && (text === w.original || (!busy && w.stage !== 'shown'))) {
+        run += 1
+        show($, null)
+        await closePane($)
+      }
+      return next(e)
+    }
     if (w !== null && text === w.original) {
       // From the keyboard, only a button sends a held prompt. A phone has no buttons.
       if (busy || e.origin.kind === 'composer') {
@@ -371,7 +471,7 @@ export const register: Register = on => {
     const full = e.props.placement === 'full'
     return (
       <Box flexDirection="column" gap={1} flexGrow={1} paddingX={full ? 2 : 0} paddingY={full ? 1 : 0}>
-        {w.stage === 'writing' && <Text>Writing the improved prompt. Nothing is sent.</Text>}
+        {w.stage === 'writing' && <Text color="yellow">Writing the improved prompt. Nothing is sent.</Text>}
         {w.stage === 'failed' && <Text>Nothing was sent: {w.why}.</Text>}
         {ready && (
           <Box flexDirection="column">
@@ -379,12 +479,14 @@ export const register: Register = on => {
             <Text dimColor>Edit it here. Nothing is sent until you press Send. To have Claude change it, type below and press Enter.</Text>
           </Box>
         )}
+        {/* Neither field has a submitLabel: the app draws a button for any label, an empty one too. Enter still submits. */}
         {ready && (
           <Input
             key="prompt"
-            rows={full ? 34 : 30}
+            // Short enough that the buttons below fit without scrolling. The change lines and the gap above them
+            // come out of the box's height (a line long enough to wrap is not counted).
+            rows={(full ? 34 : 28) - (chat.length > 0 ? Math.min(chat.length, 6) + 1 : 0)}
             value={w.better}
-            submitLabel=""
             onInput={value => {
               if (waiting !== null) waiting.better = value
             }}
@@ -393,18 +495,21 @@ export const register: Register = on => {
             }}
           />
         )}
-        {chat.slice(-6).map(line => (
-          <Text dimColor>{line}</Text>
-        ))}
+        {chat.length > 0 && (
+          <Box flexDirection="column">
+            {chat.slice(-6).map(line => (
+              <Text dimColor>{line}</Text>
+            ))}
+          </Box>
+        )}
         {w.stage === 'editing' && <Text>Claude is making your change.</Text>}
         {w.stage === 'shown' && (
           <Box flexDirection="column">
             <Text bold>Ask Claude to change it</Text>
             <Input
               key="change"
-              placeholder="e.g. make it shorter, add the file paths"
+              placeholder="e.g. make it shorter"
               value={draft}
-              submitLabel=""
               autoFocus
               onInput={value => {
                 draft = value
