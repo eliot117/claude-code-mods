@@ -15,7 +15,7 @@
       "name": "live-inventory",
       "source": "./plugins/live-inventory",
       "description": "Side pane: to-do, context files, connectors, plugins, skills and commands this chat used, with a live card of what Claude is doing",
-      "version": "0.11.3"
+      "version": "0.30.9"
     },
     {
       "name": "helper-desk",
