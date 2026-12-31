@@ -27,7 +27,7 @@
       "name": "input-router",
       "source": "./plugins/input-router",
       "description": "Big files and connector results are read by Haiku first; Claude gets short notes and a path (Ben AI)",
-      "version": "0.4.1"
+      "version": "0.4.2"
     },
     {
       "name": "cache-clock",
@@ -51,13 +51,13 @@
       "name": "compact-mod",
       "source": "./plugins/compact-mod",
       "description": "Offers /compact in a row above the prompt when the context gets full, instead of a question pop-up",
-      "version": "0.1.2"
+      "version": "0.1.7"
     },
     {
       "name": "reflect-mod",
       "source": "./plugins/reflect-mod",
       "description": "claude-reflect mod only: saves corrections to CLAUDE.md (BayramAnnakov/claude-reflect)",
-      "version": "3.5.4"
+      "version": "3.5.5"
     },
     {
       "name": "handoff",
@@ -75,7 +75,7 @@
       "name": "replay-theater",
       "source": "./plugins/replay-theater",
       "description": "Step through the file edits Claude made in the last turn, one diff at a time (anthropics/claude-code-playground, with the /mods switch from benai-mods)",
-      "version": "0.2.0"
+      "version": "0.4.6"
     },
     {
       "name": "mods",
