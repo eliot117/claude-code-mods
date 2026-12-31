@@ -15,7 +15,7 @@
       "name": "live-inventory",
       "source": "./plugins/live-inventory",
       "description": "Side pane: to-do, context files, connectors, plugins, skills and commands this chat used, with a live card of what Claude is doing",
-      "version": "0.30.9"
+      "version": "0.30.10"
     },
     {
       "name": "helper-desk",
@@ -33,12 +33,13 @@
       "name": "cache-clock",
       "source": "./plugins/cache-clock",
       "description": "Counts down until the prompt cache goes cold, with a Keep warm button (Ben AI)",
-      "version": "0.6.1"
+      "version": "0.6.2"
     },
     {
       "name": "ultimate-prompt-mod",
       "source": "./plugins/ultimate-prompt-mod",
-      "description": "Offers to improve long or spoken-style prompts; also /ultimate-prompt-hook"
+      "description": "Offers to improve long or spoken-style prompts; also /ultimate-prompt-hook",
+      "version": "0.8.11"
     },
     {
       "name": "browser-boost",
@@ -62,7 +63,7 @@
       "name": "handoff",
       "source": "./plugins/handoff",
       "description": "Handoff to a fresh chat when a chat gets very long",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "loop-mod",

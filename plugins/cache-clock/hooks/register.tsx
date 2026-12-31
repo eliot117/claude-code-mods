@@ -1003,7 +1003,8 @@ export const register: Register = on => {
     const left = c.lastEnd + c.ttlMs - c.now
     const cost = `${short(c.tokens)} tokens`
     const w = await getWarm($)
-    const warmButton = w ? <Button key="keepwarm" label="Stop keeping warm" onPress={noop} /> : <Button key="keepwarm" label={left > 0 ? 'Keep warm' : `Keep warm (${short(c.tokens)})`} onPress={noop} />
+    // A cold cache has nothing to keep warm, so it gets no button (/keepwarm still works).
+    const warmButton = w ? <Button key="keepwarm" label="Stop keeping warm" onPress={noop} /> : left > 0 ? <Button key="keepwarm" label="Keep warm" onPress={noop} /> : null
     const warmRow = w ? <Text color={w.cold || w.error ? BAD : COLD}>{warmLine(w, left)}</Text> : null
 
     if (left > 0) {

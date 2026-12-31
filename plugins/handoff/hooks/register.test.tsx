@@ -133,8 +133,8 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(full, 'the brief seen live').toContain('Own pilot mode.')
     expect(full, 'the later instruction').toContain('No toasts.')
     expect(full, 'secret removed from the briefs').not.toContain('sk-abcdefghij')
-    expect(saved?.[1] ?? '', 'the handoff says to rebuild them').toContain('## Nested sessions to rebuild')
-    expect(saved?.[1] ?? '').toContain('- Live Inventory\n- Pilot Mode')
+    expect(saved?.[1] ?? '', 'the handoff says to keep using them').toContain('## Nested sessions: still running, keep using them')
+    expect(saved?.[1] ?? '').toMatch(/- Live Inventory \u2014 `local_[^\n]*\n- Pilot Mode \u2014 `local_/)
     expect(saved?.[1] ?? '', 'and where the briefs are').toContain('-nested.md')
 
     await v.press({ key: 'copy' })

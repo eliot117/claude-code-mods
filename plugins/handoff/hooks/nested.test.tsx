@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { briefs, earlierIds, merge, nestedIn, noteCall, section, type Nested } from './nested'
+import { briefs, earlierIds, merge, nestedIn, noteCall, section, inheritedIn, reminder, type Nested } from './nested'
 
 const START = 'mcp__ccd_session__start_session'
 const DISMISS = 'mcp__ccd_session__dismiss_task'
@@ -41,7 +41,7 @@ test('the briefs carry every word; the handoff part points at them', () => {
   const full = briefs(list, 'parent')
   expect(full).toContain('Model: opus')
   expect(full).toContain('line one\n\nline two')
-  const part = section(list, '~/.claude/handoffs/f.md')
+  const part = section(list, '~/.claude/handoffs/f.md', 'parent')
   expect(part).toContain('~/.claude/handoffs/f.md')
   expect(part).toContain('- A')
 })
@@ -55,4 +55,14 @@ test('earlier ids come from the newest record naming this chat, never from its p
   ].join('\n')
   expect(earlierIds('me', records)).toEqual(['old'])
   expect(earlierIds('nobody', records)).toEqual([])
+})
+
+test('a pasted handoff hands its nested sessions to the new chat', () => {
+  const list = noteCall([], START, { title: 'A', prompt: '[nested-session depth=1]\nOwn the inventory repo.' }, 'Started local_aaaaaaaa-1.')
+  const got = inheritedIn(`Carry on.\n\n${section(list, 'f.md', 'parent')}`)
+  expect(got.parent).toBe('parent')
+  expect(got.list).toMatchObject([{ id: 'local_aaaaaaaa-1', title: 'A', brief: 'Own the inventory repo.' }])
+  expect(reminder(got.list)).toContain('local_aaaaaaaa-1')
+  expect(reminder(got.list)).toContain('do not recreate')
+  expect(inheritedIn('no handoff here').list).toEqual([])
 })

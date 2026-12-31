@@ -1,5 +1,5 @@
 import type { EngineInterface, Register, SessionMessage } from 'claude-code'
-import { NESTED_TOOLS, briefs, earlierIds, merge, nestedIn, noteCall, section, type Nested } from './nested'
+import { HEADING, NESTED_TOOLS, briefs, earlierIds, inheritedIn, merge, nestedIn, noteCall, reminder, section, type Nested } from './nested'
 import { claudeDirOf, copyText, findPaths, isWin, mkdirs, openWith, pasteKeys, ps, removeFile } from './platform'
 
 import type { Panel, Step } from '../types'
@@ -498,6 +498,23 @@ async function earlierNested($: EngineInterface): Promise<Nested[]> {
   return []
 }
 
+// Takes over the old chat's sessions from a pasted handoff, then says what every prompt should carry.
+async function nestedNote($: EngineInterface, prompt: string): Promise<string> {
+  sid = await $.session.id()
+  if (!sid) return ''
+  const given = inheritedIn(prompt)
+  noting = noting.then(async () => {
+    const saved = await $.store.get(`nested:${sid}`)
+    if (saved !== undefined && !given.list.length) return
+    const old = given.parent ? await $.store.get(`nested:${given.parent}`) : undefined
+    const full = Array.isArray(old) ? (old as Nested[]).filter(n => given.list.some(g => g.id === n.id)) : []
+    const list = merge(saved === undefined ? await earlierNested($) : (saved as Nested[]), given.list, full)
+    await $.store.set(`nested:${sid}`, list)
+  }).catch(err => log($, `nested note: ${String(err)}`).catch(() => undefined))
+  await noting
+  return reminder(await savedNested($))
+}
+
 // Writes the full briefs beside the handoffs and returns the part the handoff carries.
 async function nestedPart($: EngineInterface, messages: readonly SessionMessage[]): Promise<string> {
   try {
@@ -505,10 +522,10 @@ async function nestedPart($: EngineInterface, messages: readonly SessionMessage[
     if (!list.length) return ''
     const file = `${claudeDirOf($)}/handoffs/${await stamp($)}-${sid.slice(0, 8)}-nested.md`
     await $.fs.write(file, redact(briefs(list, sid)))
-    return `\n\n${redact(section(list, tilde(file)))}`
+    return `\n\n${redact(section(list, tilde(file), sid))}`
   } catch (err) {
     await log($, `nested sessions left out: ${String(err)}`)
-    return '\n\n## Nested sessions to rebuild\nWARNING: their briefs could not be saved. Ask the user which nested sessions the old chat ran before going on.'
+    return `\n\n${HEADING}\nWARNING: their briefs could not be saved. Ask the user which nested sessions the old chat ran, and keep using those.`
   }
 }
 
@@ -862,6 +879,12 @@ export const register: Register = on => {
     void run($).catch(() => undefined)
     return { text: 'Writing the handoff. Watch the panel above the prompt.' }
   })
+
+  on('prompt.submit', async ($, e, next) => {
+    if (off) return next(e)
+    const note = await nestedNote($, e.text)
+    return next(note ? { ...e, context: [...(e.context ?? []), note] } : e)
+  }).catch(($, e, next) => next(e))
 
   // One unfiltered hook: a typed tool matcher makes tsc recurse through the connector types.
   on('tool.call', async ($, e, next) => {

@@ -1,5 +1,5 @@
-// The nested sessions a chat started, so that a handoff can rebuild them with the same roles
-// and rules. Their briefs are kept as they are sent: after a compaction the calls are no
+// The nested sessions a chat started, so that a handoff can tell the next chat to keep using
+// them. Their briefs are kept as they are sent: after a compaction the calls are no
 // longer in the chat's messages.
 
 export type Nested = {
@@ -90,7 +90,7 @@ export function briefs(list: Nested[], parent: string): string {
   const one = (n: Nested, i: number) =>
     [
       `## ${i + 1}. ${n.title}`,
-      `Old session: ${n.id || 'offered as a card; rebuild it only if the old chat shows it ran'}`,
+      `Old session: ${n.id || 'offered as a card, not known to have started'}`,
       n.model ? `Model: ${n.model}` : '',
       n.folder ? `Folder: ${n.folder}` : '',
       '',
@@ -103,11 +103,54 @@ export function briefs(list: Nested[], parent: string): string {
   return `# Nested sessions of the old chat (${parent})\n\n${list.map(one).join('\n\n')}\n`
 }
 
+export const HEADING = '## Nested sessions: still running, keep using them'
+
+/** What a session is for: the first line of its brief that says something. */
+export function purpose(n: Nested): string {
+  const line = n.brief.split('\n').map(l => l.replace(/^[#>*\s-]+/, '').trim()).find(l => l && !l.startsWith('[nested-session'))
+  return (line ?? '').slice(0, 200)
+}
+
+const RULES = [
+  'These nested sessions still exist and are usable. They are not recreated.',
+  'Never start a new session for a job one of them is for, and never do that job yourself: pass it on with mcp__ccd_session_mgmt__send_message (session_id below), with all it needs to know.',
+  'They report to the chat that started them, not to this one: in your first message give each your own session id and ask it to report back to you; check on it with list_events or get_session. list_sessions {linked:true} may not show them.',
+  'If one is archived or gone, tell the user before replacing it.',
+]
+
+const row = (n: Nested) => `- ${n.title} \u2014 \`${n.id}\`${purpose(n) ? ` \u2014 for: ${purpose(n)}` : ''}`
+
 /** The part added to the handoff itself. */
-export function section(list: Nested[], file: string): string {
-  return `## Nested sessions to rebuild
-The old chat ran nested sessions, and the user wants every handoff to rebuild them with the same roles and rules. Their full briefs are in \`${file}\`: read it before other work. Then start each one again as a new, fresh session with start_session (initiation "user_asked", context "fresh"), with the same title, model and folder, and its brief word for word. Where a brief names the old chat as its parent, put your own id. Add one line saying where its work stands, so it does not redo finished work, then send it its later instructions. Skip one the old chat closed or archived. Leave the old sessions as they are.
-${list.map(n => `- ${n.title}${n.id ? '' : ' (only offered as a card)'}`).join('\n')}`
+export function section(list: Nested[], file: string, parent: string): string {
+  const cards = list.filter(n => !n.id)
+  return [
+    HEADING,
+    ...RULES,
+    `Their full briefs are in \`${file}\`: read it before other work.`,
+    `Old chat: ${parent}`,
+    ...list.filter(n => n.id).map(row),
+    ...cards.map(n => `- ${n.title} (only offered as a card, not known to have started)`),
+  ].join('\n')
+}
+
+/** What a handoff pasted into a new chat says of the old chat's sessions. */
+export function inheritedIn(prompt: string): { parent: string; list: Nested[] } {
+  const at = prompt.indexOf(HEADING)
+  const part = at < 0 ? '' : prompt.slice(at).replace(/\r/g, '')
+  const list = [...part.matchAll(/^- (.+?) \u2014 `(local_[0-9a-f-]+)`(?: \u2014 for: (.*))?$/gm)].map(
+    ([, title, id, what]): Nested => ({ id: id!, card: '', title: title!, model: '', folder: '', brief: what ?? '', later: [] }),
+  )
+  return { parent: part.match(/^Old chat: (\S+)$/m)?.[1] ?? '', list }
+}
+
+/** The note that goes with every prompt while a chat has nested sessions, or ''. */
+export function reminder(list: Nested[]): string {
+  const live = list.filter(n => n.id)
+  if (!live.length) return ''
+  return [
+    'NESTED SESSIONS of this work exist and are usable. Send each job one is for to it with mcp__ccd_session_mgmt__send_message; do not recreate it or do its job here.',
+    ...live.map(row),
+  ].join('\n')
 }
 
 /** The chat's ids from before it compacted, from the transcript's "derived-from" lines. */

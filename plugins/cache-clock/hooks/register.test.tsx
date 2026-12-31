@@ -77,6 +77,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
     expect(await v.find({ text: /Cache\ cold/ }), 'cold after 5 min').toBeDefined()
     expect(await v.find({ text: /182k tokens/ }), '182k tokens').toBeDefined()
+    expect(await v.find({ key: 'keepwarm' }), 'no Keep warm on a cold cache').toBeUndefined()
     await v.press({ key: 'handoff' })
     const req = Object.keys(files).find(k => k.endsWith('/.claude/handoffs/.request-sid'))
     expect(req ?? '', 'handoff request file written').toContain('.request-sid')
@@ -395,7 +396,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(summary[0], 'pings and total read').toContain(`Pings made: 65, read ${64 * 182}k cached tokens in total.`)
     v = await $.ui.mount({ plugin: 'cache-clock', surface, component: 'AbovePrompt', props })
     expect(await v.find({ text: /Keeping warm/ }), 'off after the cap').toBeUndefined()
-    expect(await v.find({ key: 'keepwarm' }), 'the button is back to Keep warm').toBeDefined()
+    expect(await v.find({ key: 'keepwarm' }), 'stopped, and cold by now, so no button').toBeUndefined()
 
     // /keepwarm toggles; /keepwarm off stops it.
     await $.command.run({ command: 'keepwarm', args: '' } as never)
